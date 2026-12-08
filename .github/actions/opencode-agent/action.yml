@@ -33,7 +33,7 @@ runs:
     - name: Install opencode
       shell: bash
       run: |
-        npm install -g @opencode/opencode@latest
+        npm install -g @opencode/cli@latest
 
     - name: Configure inference service environment
       shell: bash
