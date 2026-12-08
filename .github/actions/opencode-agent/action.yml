@@ -1,0 +1,81 @@
+name: "OpenCode Agent with Red Hat OpenShift AI"
+description: "Run OpenCode agent with Red Hat OpenShift AI inference service for the Software Factory"
+
+inputs:
+  model:
+    description: "The model name to use for inference"
+    required: false
+    default: "granite-4-2-30b"
+  inference-baseurl:
+    description: "Base URL for Red Hat OpenShift AI inference service"
+    required: false
+    default: "${{ env.INFERENCE_BASEURL }}"
+  inference-api-key:
+    description: "API key for Red Hat OpenShift AI inference service"
+    required: false
+    default: "${{ env.INFERENCE_API_KEY }}"
+  task:
+    description: "The task or prompt for the agent"
+    required: true
+  issue-number:
+    description: "GitHub Issue number to use as input"
+    required: false
+
+runs:
+  using: "composite"
+  steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: "20"
+
+    - name: Install opencode
+      run: |
+        npm install -g @opencode/opencode@latest
+
+    - name: Configure inference service environment
+      run: |
+        if [ -n "${{ inputs.inference-baseurl }}" ]; then
+          echo "INFERENCE_BASEURL=${{ inputs.inference-baseurl }}" >> $GITHUB_ENV
+        else
+          echo "INFERENCE_BASEURL=${{ env.INFERENCE_BASEURL }}" >> $GITHUB_ENV
+        fi
+        if [ -n "${{ inputs.inference-api-key }}" ]; then
+          echo "INFERENCE_API_KEY=${{ inputs.inference-api-key }}" >> $GITHUB_ENV
+        else
+          echo "INFERENCE_API_KEY=${{ env.INFERENCE_API_KEY }}" >> $GITHUB_ENV
+        fi
+        echo "OPENCODE_MODEL=${{ inputs.model }}" >> $GITHUB_ENV
+        echo "OPENSPEC_PROJECT_ROOT=${{ github.workspace }}" >> $GITHUB_ENV
+
+    - name: Run OpenCode agent
+      shell: bash
+      env:
+        INFERENCE_BASEURL: ${{ env.INFERENCE_BASEURL }}
+        INFERENCE_API_KEY: ${{ env.INFERENCE_API_KEY }}
+        OPENCODE_MODEL: ${{ inputs.model }}
+        OPENSPEC_PROJECT_ROOT: ${{ github.workspace }}
+      run: |
+        set -e
+
+        TASK="${{ inputs.task }}"
+
+        if [ -n "${{ inputs.issue-number }}" ]; then
+          echo "Using GitHub Issue #${{ inputs.issue-number }} as input for the Software Factory"
+        fi
+
+        echo "Running OpenCode agent with model: $OPENCODE_MODEL"
+        echo "Inference Base URL: $INFERENCE_BASEURL"
+
+        # Run the opencode agent with the task
+        # Pass all necessary environment variables and use the workspace as workdir
+        opencode run \
+          --model "$OPENCODE_MODEL" \
+          --base-url "$INFERENCE_BASEURL" \
+          --api-key "$INFERENCE_API_KEY" \
+          --task "$TASK" \
+          --workdir "${{ github.workspace }}" \
+          --verbose
