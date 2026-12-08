@@ -100,6 +100,8 @@ jobs:
         uses: ./.github/actions/opencode-agent
         with:
           model: ${{ inputs.model || 'granite-4-2-30b' }}
+          inference-baseurl: ${{ vars.INFERENCE_BASEURL }}
+          inference-api-key: ${{ secrets.INFERENCE_API_KEY }}
           task: |
             Process the following GitHub Issue as input to the Software
             Factory using OpenSpec development process (https://openspec.dev/).
@@ -189,7 +191,7 @@ jobs:
             **Labels**: ${issueLabels}`;
 
             const redHat = "Red Hat";
-            const modelVal = ${{ inputs.model || 'granite-4-2-30b' }};
+            const modelVal = "${{ inputs.model || 'granite-4-2-30b' }}";
             const bodyPart2 = `
 
             ### Generated Specifications
@@ -238,7 +240,7 @@ jobs:
 
               A pull request has been created: #${prNumber}`;
               const redHat = "Red Hat";
-              const modelVal = ${{ inputs.model || 'granite-4-2-30b' }};
+              const modelVal = "${{ inputs.model || 'granite-4-2-30b' }}";
               const part4 = `
 
               The agent used the ${redHat} OpenShift AI inference service with
