@@ -108,7 +108,6 @@ jobs:
 
             GITHUB_ISSUE_NUMBER=${{ steps.issue.outputs.issue-number }}
             ISSUE_TITLE=${{ steps.issue-details.outputs.title }}
-            ISSUE_BODY=${{ steps.issue-details.outputs.body }}
             ISSUE_AUTHOR=${{ steps.issue-details.outputs.author }}
             ISSUE_LABELS=${{ steps.issue-details.outputs.labels }}
             ISSUE_ASSIGNEE=${{ steps.issue-details.outputs.assignee }}

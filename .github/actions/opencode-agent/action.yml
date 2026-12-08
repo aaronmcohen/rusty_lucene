@@ -38,21 +38,23 @@ runs:
     - name: Configure inference service environment
       shell: bash
       run: |
+        # Configure OpenCode for OpenAI-compatible provider (Red Hat OpenShift AI)
         if [ -n "${{ inputs.inference-baseurl }}" ]; then
-          echo "INFERENCE_BASEURL=${{ inputs.inference-baseurl }}" >> $GITHUB_ENV
+          echo "OPENAI_BASE_URL=${{ inputs.inference-baseurl }}" >> $GITHUB_ENV
         fi
         if [ -n "${{ inputs.inference-api-key }}" ]; then
-          echo "INFERENCE_API_KEY=${{ inputs.inference-api-key }}" >> $GITHUB_ENV
+          echo "OPENAI_API_KEY=${{ inputs.inference-api-key }}" >> $GITHUB_ENV
         fi
-        echo "OPENCODE_MODEL=${{ inputs.model }}" >> $GITHUB_ENV
+        # Set the model with provider prefix for OpenAI-compatible endpoints
+        echo "OPENCODE_MODEL=openai-compatible/${{ inputs.model }}" >> $GITHUB_ENV
         echo "OPENSPEC_PROJECT_ROOT=${{ github.workspace }}" >> $GITHUB_ENV
 
     - name: Run OpenCode agent
       shell: bash
       env:
-        INFERENCE_BASEURL: ${{ inputs.inference-baseurl }}
-        INFERENCE_API_KEY: ${{ inputs.inference-api-key }}
-        OPENCODE_MODEL: ${{ inputs.model }}
+        OPENAI_BASE_URL: ${{ inputs.inference-baseurl }}
+        OPENAI_API_KEY: ${{ inputs.inference-api-key }}
+        OPENCODE_MODEL: openai-compatible/${{ inputs.model }}
         OPENSPEC_PROJECT_ROOT: ${{ github.workspace }}
       run: |
         set -e
@@ -64,14 +66,12 @@ runs:
         fi
 
         echo "Running OpenCode agent with model: $OPENCODE_MODEL"
-        echo "Inference Base URL: $INFERENCE_BASEURL"
+        echo "Inference Base URL: $OPENAI_BASE_URL"
 
-        # Run the opencode agent with the task
-        # Pass all necessary environment variables and use the workspace as workdir
+        # Run the opencode agent with the task as a message
+        # The model is configured via OPENCODE_MODEL environment variable
         opencode run \
           --model "$OPENCODE_MODEL" \
-          --base-url "$INFERENCE_BASEURL" \
-          --api-key "$INFERENCE_API_KEY" \
-          --task "$TASK" \
-          --workdir "${{ github.workspace }}" \
-          --verbose
+          --title "Software Factory Analysis" \
+          --auto \
+          "$TASK"
