@@ -35,26 +35,36 @@ runs:
       run: |
         npm install -g @opencode/cli@latest
 
-    - name: Configure inference service environment
+    - name: Configure OpenCode for Red Hat OpenShift AI
       shell: bash
       run: |
-        # Configure OpenCode for OpenAI-compatible provider (Red Hat OpenShift AI)
-        if [ -n "${{ inputs.inference-baseurl }}" ]; then
-          echo "OPENAI_BASE_URL=${{ inputs.inference-baseurl }}" >> $GITHUB_ENV
-        fi
-        if [ -n "${{ inputs.inference-api-key }}" ]; then
-          echo "OPENAI_API_KEY=${{ inputs.inference-api-key }}" >> $GITHUB_ENV
-        fi
-        # Set the model with provider prefix for OpenAI-compatible endpoints
-        echo "OPENCODE_MODEL=openai-compatible/${{ inputs.model }}" >> $GITHUB_ENV
-        echo "OPENSPEC_PROJECT_ROOT=${{ github.workspace }}" >> $GITHUB_ENV
+        mkdir -p ~/.config/opencode
+        cat > ~/.config/opencode/opencode.json <<'EOJSON'
+        {
+          "$schema": "https://opencode.ai/config.json",
+          "providers": {
+            "openshift": {
+              "package": "@opencode/ai/providers/openai-compatible",
+              "settings": {
+                "baseURL": "%s",
+                "apiKey": "%s"
+              },
+              "models": {
+                "granite-4-2-30b": {}
+              }
+            }
+          },
+          "model": "openshift/granite-4-2-30b"
+        }
+        EOJSON
+        printf '%s' "${{ inputs.inference-baseurl }}" > /tmp/baseurl.txt
+        printf '%s' "${{ inputs.inference-api-key }}" > /tmp/apikey.txt
+        sed -i 's|"%s"|"'$(cat /tmp/baseurl.txt)"'|g' ~/.config/opencode/opencode.json
+        sed -i 's|"%s"|"'$(cat /tmp/apikey.txt)"'|g' ~/.config/opencode/opencode.json
 
     - name: Run OpenCode agent
       shell: bash
       env:
-        OPENAI_BASE_URL: ${{ inputs.inference-baseurl }}
-        OPENAI_API_KEY: ${{ inputs.inference-api-key }}
-        OPENCODE_MODEL: openai-compatible/${{ inputs.model }}
         OPENSPEC_PROJECT_ROOT: ${{ github.workspace }}
       run: |
         set -e
@@ -65,13 +75,9 @@ runs:
           echo "Using GitHub Issue #${{ inputs.issue-number }} as input for the Software Factory"
         fi
 
-        echo "Running OpenCode agent with model: $OPENCODE_MODEL"
-        echo "Inference Base URL: $OPENAI_BASE_URL"
+        echo "Running OpenCode agent with model: openshift/granite-4-2-30b"
 
-        # Run the opencode agent with the task as a message
-        # The model is configured via OPENCODE_MODEL environment variable
         opencode run \
-          --model "$OPENCODE_MODEL" \
           --title "Software Factory Analysis" \
           --auto \
           "$TASK"
