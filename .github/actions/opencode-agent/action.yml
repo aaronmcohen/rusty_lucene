@@ -9,7 +9,7 @@ inputs:
   inference-baseurl:
     description: "Base URL for Red Hat OpenShift AI inference service"
     required: false
-    default: "${{ env.INFERENCE_BASEURL }}"
+    default: "${{ vars.INFERENCE_BASEURL }}"
   inference-api-key:
     description: "API key for Red Hat OpenShift AI inference service"
     required: false
@@ -41,7 +41,7 @@ runs:
         if [ -n "${{ inputs.inference-baseurl }}" ]; then
           echo "INFERENCE_BASEURL=${{ inputs.inference-baseurl }}" >> $GITHUB_ENV
         else
-          echo "INFERENCE_BASEURL=${{ env.INFERENCE_BASEURL }}" >> $GITHUB_ENV
+          echo "INFERENCE_BASEURL=${{ vars.INFERENCE_BASEURL }}" >> $GITHUB_ENV
         fi
         if [ -n "${{ inputs.inference-api-key }}" ]; then
           echo "INFERENCE_API_KEY=${{ inputs.inference-api-key }}" >> $GITHUB_ENV
@@ -54,8 +54,8 @@ runs:
     - name: Run OpenCode agent
       shell: bash
       env:
-        INFERENCE_BASEURL: ${{ env.INFERENCE_BASEURL }}
-        INFERENCE_API_KEY: ${{ env.INFERENCE_API_KEY }}
+        INFERENCE_BASEURL: ${{ vars.INFERENCE_BASEURL }}
+        INFERENCE_API_KEY: ${{ secrets.INFERENCE_API_KEY }}
         OPENCODE_MODEL: ${{ inputs.model }}
         OPENSPEC_PROJECT_ROOT: ${{ github.workspace }}
       run: |

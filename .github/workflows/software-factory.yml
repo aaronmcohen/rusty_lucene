@@ -27,7 +27,9 @@ permissions:
   discussions: write
 
 env:
-  INFERENCE_BASEURL: ${{ secrets.INFERENCE_BASEURL }}
+  # INFERENCE_BASEURL: set as GitHub Variable (not secret - URL is not sensitive)
+  # INFERENCE_API_KEY: set as GitHub Secret (sensitive API key)
+  INFERENCE_BASEURL: ${{ vars.INFERENCE_BASEURL }}
   INFERENCE_API_KEY: ${{ secrets.INFERENCE_API_KEY }}
 
 jobs:
@@ -48,12 +50,12 @@ jobs:
         run: |
           if [ -z "$INFERENCE_BASEURL" ]; then
             echo "::error::INFERENCE_BASEURL is not configured. Set it as a"
-            echo "repository secret."
+            echo "GitHub Variable (not a secret - URL is not sensitive)."
             exit 1
           fi
           if [ -z "$INFERENCE_API_KEY" ]; then
             echo "::error::INFERENCE_API_KEY is not configured. Set it as a"
-            echo "repository secret."
+            echo "GitHub Secret."
             exit 1
           fi
           echo "✓ Inference service configuration validated"
