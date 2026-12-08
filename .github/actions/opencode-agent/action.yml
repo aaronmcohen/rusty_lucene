@@ -37,30 +37,27 @@ runs:
 
     - name: Configure OpenCode for Red Hat OpenShift AI
       shell: bash
+      env:
+        INFERENCE_BASEURL: ${{ inputs.inference-baseurl }}
+        INFERENCE_API_KEY: ${{ inputs.inference-api-key }}
       run: |
         mkdir -p ~/.config/opencode
-        cat > ~/.config/opencode/opencode.json <<'EOJSON'
-        {
-          "$schema": "https://opencode.ai/config.json",
-          "providers": {
-            "openshift": {
-              "package": "@opencode/ai/providers/openai-compatible",
-              "settings": {
-                "baseURL": "%s",
-                "apiKey": "%s"
-              },
-              "models": {
-                "granite-4-2-30b": {}
-              }
-            }
-          },
-          "model": "openshift/granite-4-2-30b"
-        }
-        EOJSON
-        printf '%s' "${{ inputs.inference-baseurl }}" > /tmp/baseurl.txt
-        printf '%s' "${{ inputs.inference-api-key }}" > /tmp/apikey.txt
-        sed -i 's|"%s"|"'$(cat /tmp/baseurl.txt)"'|g' ~/.config/opencode/opencode.json
-        sed -i 's|"%s"|"'$(cat /tmp/apikey.txt)"'|g' ~/.config/opencode/opencode.json
+        printf '{\n' > ~/.config/opencode/opencode.json
+        printf '  "$schema": "https://opencode.ai/config.json",\n' >> ~/.config/opencode/opencode.json
+        printf '  "providers": {\n' >> ~/.config/opencode/opencode.json
+        printf '    "openshift": {\n' >> ~/.config/opencode/opencode.json
+        printf '      "package": "@opencode/ai/providers/openai-compatible",\n' >> ~/.config/opencode/opencode.json
+        printf '      "settings": {\n' >> ~/.config/opencode/opencode.json
+        printf '        "baseURL": "%s",\n' "$INFERENCE_BASEURL" >> ~/.config/opencode/opencode.json
+        printf '        "apiKey": "%s"\n' "$INFERENCE_API_KEY" >> ~/.config/opencode/opencode.json
+        printf '      },\n' >> ~/.config/opencode/opencode.json
+        printf '      "models": {\n' >> ~/.config/opencode/opencode.json
+        printf '        "granite-4-2-30b": {}\n' >> ~/.config/opencode/opencode.json
+        printf '      }\n' >> ~/.config/opencode/opencode.json
+        printf '    }\n' >> ~/.config/opencode/opencode.json
+        printf '  },\n' >> ~/.config/opencode/opencode.json
+        printf '  "model": "openshift/granite-4-2-30b"\n' >> ~/.config/opencode/opencode.json
+        printf '}\n' >> ~/.config/opencode/opencode.json
 
     - name: Run OpenCode agent
       shell: bash

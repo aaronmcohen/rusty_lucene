@@ -174,7 +174,7 @@ jobs:
           script: |
             const branchName = '${{ steps.create-branch.outputs.branch-name }}';
             const issueNumber = '${{ steps.issue.outputs.issue-number }}';
-            const issueTitle = ${{ steps.issue-details.outputs.title }};
+            const issueTitle = `${{ steps.issue-details.outputs.title }}`;
             const issueAuthor = ${{ steps.issue-details.outputs.author }};
             const issueState = ${{ steps.issue-details.outputs.state }};
             const issueLabels = ${{ steps.issue-details.outputs.labels }};
@@ -227,7 +227,7 @@ jobs:
             const issueNumber = '${{ steps.issue.outputs.issue-number }}';
             const prNumber = '${{ steps.create-pr.outputs.pr-number || '' }}';
             const hasSpecs = '${{ steps.check-files.outputs.has-specs }}';
-            const issueTitle = ${{ steps.issue-details.outputs.title }};
+            const issueTitle = `${{ steps.issue-details.outputs.title }}`;
             const issueUrl = ${{ steps.issue-details.outputs.url }};
 
             let commentBody = '';
