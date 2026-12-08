@@ -36,6 +36,7 @@ jobs:
   process-issue:
     name: "Process GitHub Issue for Software Factory"
     runs-on: ubuntu-latest
+    environment: GITHUB_ACTIONS
     if: |
       github.event_name == 'issues' ||
       (github.event_name == 'workflow_dispatch' &&
