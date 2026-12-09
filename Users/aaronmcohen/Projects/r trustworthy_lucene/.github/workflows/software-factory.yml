@@ -1,0 +1,76 @@
+name: "Software Factory - Issue Input Processor (Deprecated)"
+
+on:
+  issues:
+    types: [opened, edited, reopened, labeled]
+  workflow_dispatch:
+    inputs:
+      issue-number:
+        description: "GitHub Issue number to process (if manually triggered)"
+        required: false
+        type: string
+      task:
+        description: "Task description for the agent"
+        required: false
+        type: string
+        default: "Process this issue as input to the Software Factory"
+      model:
+        description: "Model name to use for inference"
+        required: false
+        type: string
+        default: "granite-4-2-30b"
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+
+# DEPRECATED: This workflow has been split into separate workflows for each
+# stage of the OpenSpec development process. Please use the following instead:
+#
+# - .github/workflows/issue-explore.yml    - For newly created issues (triggered on 'opened')
+#   Runs OpenSpec explore and moves project status to "Ready"
+#
+# - .github/workflows/issue-apply.yml     - For issues labeled "in progress"
+#   Runs OpenSpec apply-change and moves project status to "In Review"
+#
+# - .github/workflows/issue-sync-archive.yml - For closed issues
+#   Syncs specs and archives completed changes, moves project status to "Done"
+#
+# This workflow is kept for backwards compatibility but will be removed in a future release.
+
+env:
+  INFERENCE_BASEURL: ${{ vars.INFERENCE_BASEURL }}
+  INFERENCE_API_KEY: ${{ secrets.INFERENCE_API_KEY }}
+
+jobs:
+  deprecated-redirect:
+    name: "Redirect to New Workflows"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Show deprecation notice
+        run: |
+          echo "======================================================================"
+          echo "DEPRECATION NOTICE: software-factory.yml is deprecated"
+          echo "======================================================================"
+          echo ""
+          echo "This workflow has been split into separate workflows for each stage:"
+          echo ""
+          echo "1. .github/workflows/issue-explore.yml"
+          echo "   - Triggered when: issues types: [opened]"
+          echo "   - Runs: OpenSpec explore with issue description as input"
+          echo "   - Posts open questions as issue comments"
+          echo "   - Moves GitHub Project status to 'Ready' if proposal generated"
+          echo ""
+          echo "2. .github/workflows/issue-apply.yml"
+          echo "   - Triggered when: issues types: [labeled] with 'in progress' label"
+          echo "   - Runs: OpenSpec apply-change for the associated change"
+          echo "   - Moves GitHub Project status to 'In Review'"
+          echo ""
+          echo "3. .github/workflows/issue-sync-archive.yml"
+          echo "   - Triggered when: issues types: [closed]"
+          echo "   - Runs: OpenSpec sync-specs and archive for the associated change"
+          echo "   - Moves GitHub Project status to 'Done'"
+          echo ""
+          echo "See the individual workflow files for detailed implementation."
+          echo "======================================================================"

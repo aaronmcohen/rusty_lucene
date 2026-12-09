@@ -1,0 +1,78 @@
+schema: spec-driven
+
+# Project context (optional)
+# Add only constraints that should guide OpenSpec artifacts and workflows.
+# Include constraints an agent cannot infer by reading the code.
+# Keep general project documentation and discoverable codebase facts out.
+# Example:
+#   context: |
+#     Designs and tasks must cover Windows, macOS, and Linux
+#     Write all artifacts in Spanish
+
+# Per-artifact rules (optional)
+# Add custom rules for specific artifacts.
+# Example:
+#   rules:
+#     proposal:
+#       - Keep proposals under 500 words
+#       - Always state what is out of scope
+#     tasks:
+#       - Break tasks into chunks of max 2 hours
+
+# Per-operation guidance (optional)
+# Add advisory guidance for how apply and archive work should be conducted.
+# This is separate from artifact rules above.
+# Example:
+#   operations:
+#     apply:
+#       guidance:
+#         - Keep test summaries concise
+#     archive:
+#       guidance:
+#         - Summarize the archive outcome before finishing
+
+context: |
+  Project: rusty_lucene (Apache License 2.0)
+  Goal: A 100% Lucene-compatible port written in Rust, exposed via Java JNI, and wrapped in a Java compatibility layer.
+
+  Mono-Repo Architecture:
+  1. Rust Crates: Core implementation adopting Rust best practices and Rusty Lucene naming conventions based on original Lucene package functionality.
+  2. Java JNI Packages: Java JNI bindings using Rusty Lucene naming conventions to interface with the Rust libraries.
+  3. Java Compatibility Packages: Java packages using original Apache Lucene naming conventions calling the Rusty Lucene JNI layer.
+  4. Root Directories:
+     - `education/`: CS-101 style documentation explaining the source code.
+     - `references/`: Git submodules of the upstream Apache Lucene codebase being ported.
+
+  Tooling & Orchestration:
+  - Single-developer minimal workflow.
+  - All top-level orchestration (build, test, link/spell check, docs) MUST run locally via the root `Makefile` without requiring GitHub Actions.
+  - Documentation is hosted via GitHub Pages.
+
+rules:
+  proposal:
+    - Follow YAGNI principles and start simple; explicitly justify any architectural complexity.
+    - For breaking changes, include a migration plan and specify cross-sub-project semantic version alignment.
+    - Confirm all changes comply with Apache License 2.0.
+  specs:
+    - Use strict GIVEN/WHEN/THEN format with `#### Scenario:` headers.
+    - Ensure every public API requirement maps to an exact Apache Lucene signature and behavior.
+  design:
+    - Define interfaces across all three mono-repo layers (Rust Crate -> Java JNI -> Java Compatibility) where applicable.
+    - Include structured logging and text I/O design for observability and debuggability.
+  tasks:
+    - Enforce strict Red-Green-Refactor TDD order: (1) Write failing tests, (2) Get user approval, (3) Implement code, (4) Refactor.
+    - Include tasks to copy unmodified upstream Lucene unit tests into the Java Compatibility layer for validation.
+    - Include tasks to update public API rustdocs/javadocs, `education/` explanations, and `CHANGELOG.md`.
+    - End verification tasks with local `Makefile` commands for testing, link checking, and spell checking.
+
+operations:
+  apply:
+    guidance:
+      - NEVER write implementation code before tests are written, approved by the user, and confirmed failing.
+      - Do not leave any public interface undocumented.
+      - Verify builds and tests locally using the top-level `Makefile`.
+  archive:
+    guidance:
+      - Ensure `CHANGELOG.md` documents all changes, explicitly highlighting any breaking changes.
+      - Verify cross-sub-project semantic versions (`MAJOR.MINOR.PATCH`) are aligned before archiving.
+
