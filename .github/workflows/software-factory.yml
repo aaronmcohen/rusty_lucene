@@ -97,6 +97,7 @@ jobs:
             core.setOutput('assignee', issue.data.assignee?.login || '');
 
       - name: Run OpenCode Agent
+        id: opencode-agent
         uses: ./.github/actions/opencode-agent
         with:
           model: ${{ inputs.model || 'granite-4-2-30b' }}
@@ -152,6 +153,13 @@ jobs:
             echo "has-changes=true" >> $GITHUB_OUTPUT
           else
             echo "has-changes=false" >> $GITHUB_OUTPUT
+          fi
+
+          AGENT_OUTCOME="${{ steps.opencode-agent.outcome }}"
+          if [ "$AGENT_OUTCOME" = "failure" ]; then
+            echo "agent-failed=true" >> $GITHUB_OUTPUT
+          else
+            echo "agent-failed=false" >> $GITHUB_OUTPUT
           fi
 
       - name: Create branch for analysis
@@ -227,6 +235,7 @@ jobs:
             const issueNumber = '${{ steps.issue.outputs.issue-number }}';
             const prNumber = '${{ steps.create-pr.outputs.pr-number || '' }}';
             const hasSpecs = '${{ steps.check-files.outputs.has-specs }}';
+            const agentFailed = '${{ steps.check-files.outputs.agent-failed }}';
             const issueTitle = `${{ steps.issue-details.outputs.title }}`;
             const issueUrl = '${{ steps.issue-details.outputs.url }}';
 
@@ -256,6 +265,18 @@ jobs:
               **Original Issue:** ${issueUrl}`;
 
               commentBody = part1 + "**" + part2 + part3 + part4;
+            } else if (agentFailed === 'true') {
+              const part1 = `Software Factory agent has processed this issue.`;
+              const part2 = `**`;
+              const part3 = `
+
+              The OpenCode agent failed during processing due to an error contacting the inference service.
+
+              Please check the full workflow run for error details.
+
+              **Original Issue:** ${issueUrl}`;
+
+              commentBody = part1 + "**" + part2 + part3;
             } else {
               const part1 = `Software Factory agent has processed this issue.`;
               const part2 = `**`;
