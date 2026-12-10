@@ -154,20 +154,7 @@ jobs:
             --title "Software Factory Explore - Issue #$ISSUE_NUMBER" \
             --auto \
             --file /tmp/issue_body.txt \
-            "Explore the following GitHub Issue for the Software Factory.
-            Analyze the requirements, identify any open questions, and clarify what needs to be built.
-
-            ISSUE_NUMBER: $ISSUE_NUMBER
-            ISSUE_TITLE: $ISSUE_TITLE
-            ISSUE_AUTHOR: @$ISSUE_AUTHOR
-            ISSUE_LABELS: $ISSUE_LABELS
-
-            Follow the OpenSpec explore process to:
-            1. Analyze the issue requirements thoroughly
-            2. Identify any open questions or clarifications needed
-            3. Determine if this warrants a new OpenSpec change
-
-            Output any open questions that should be posted as a comment on the issue." > /tmp/openspec_explore_output.txt 2>&1
+            --message "Explore the GitHub Issue and identify open questions." > /tmp/openspec_explore_output.txt 2>&1
 
       - name: Extract open questions from explore output
         id: extract-questions
