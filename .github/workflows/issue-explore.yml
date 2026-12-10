@@ -2,7 +2,7 @@ name: "Software Factory - Issue Explore"
 
 on:
   issues:
-    types: [opened]
+    types: [opened, edited, reopened]
   workflow_dispatch:
     inputs:
       issue-number:
