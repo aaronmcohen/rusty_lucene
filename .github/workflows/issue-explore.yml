@@ -172,6 +172,8 @@ jobs:
         run: |
           QUESTIONS=""
           if [ -f /tmp/openspec_explore_output.txt ]; then
+            # Strip ANSI escape codes from opencode output (colored text)
+            sed -i 's/\[[0-9;]*m//g' /tmp/openspec_explore_output.txt 2>/dev/null || true
             QUESTIONS=$(grep -iE "(question|todo|clarify|open)" /tmp/openspec_explore_output.txt 2>/dev/null || true)
           fi
           echo "questions=$QUESTIONS" >> $GITHUB_OUTPUT
