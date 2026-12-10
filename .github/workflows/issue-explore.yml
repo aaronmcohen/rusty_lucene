@@ -146,8 +146,8 @@ jobs:
           echo "Labels: $ISSUE_LABELS"
 
           # Write issue body to a file to avoid shell command injection
-          # issues when opencode processes the message (e.g., Rust crate names
-          # like "inventory" or "linkme" being interpreted as commands)
+          # issues when opencode processes the message (e.g., backticks in markdown
+          # formatting being interpreted as command substitution)
           # Sanitize issue body to prevent shell command injection from backticks
           # Escape backticks used for markdown formatting (e.g., `inventory`, `linkme`)
           # The opencode CLI embeds file content in a shell script which interprets
