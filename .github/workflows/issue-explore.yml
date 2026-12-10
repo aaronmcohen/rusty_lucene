@@ -148,9 +148,11 @@ jobs:
           # Write issue body to a file to avoid shell command injection
           # issues when opencode processes the message (e.g., Rust crate names
           # like "inventory" or "linkme" being interpreted as commands)
-          # Sanitize issue body to prevent shell command injection from crate names
-          # Replace problematic words with safe placeholders BEFORE writing to file
-          ISSUE_BODY_SANITIZED=$(echo "$ISSUE_BODY" | sed 's/\binventory\b/INVENTORY_CRATE/g; s/\blinkme\b/LINKME_CRATE/g')
+          # Sanitize issue body to prevent shell command injection from backticks
+          # Escape backticks used for markdown formatting (e.g., `inventory`, `linkme`)
+          # The opencode CLI embeds file content in a shell script which interprets
+          # backticks as command substitution, causing "command not found" errors.
+          ISSUE_BODY_SANITIZED=$(echo "$ISSUE_BODY" | sed 's/`/\\`/g')
           printf '%s' "$ISSUE_BODY_SANITIZED" > /tmp/issue_body.txt
 
           # Debug: Print first 500 chars of sanitized body
