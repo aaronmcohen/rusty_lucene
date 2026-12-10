@@ -87,7 +87,7 @@ jobs:
           INFERENCE_API_KEY: ${{ env.INFERENCE_API_KEY }}
         run: |
           mkdir -p ~/.config/opencode
-          cat > ~/.config/opencode/opencode.json << 'EOF'
+          cat > ~/.config/opencode/opencode.json << 'EOJSON'
           {
             "$schema": "https://opencode.ai/config.json",
             "providers": {
@@ -101,7 +101,7 @@ jobs:
             },
             "model": "openshift/granite-4-2-30b"
           }
-          EOF
+          EOJSON
           echo "OpenCode configured for Red Hat OpenShift AI"
 
       - name: Install opencode CLI
@@ -188,8 +188,6 @@ jobs:
             console.log("Posted open questions comment");
 
       - name: Check for generated proposal files
-
-      - name: Check for generated proposal files
         id: check-proposals
         shell: bash
         run: |
@@ -216,7 +214,7 @@ jobs:
           echo "Updating GitHub Project status to 'Ready' for Issue #$ISSUE_NUMBER"
           
           PROJECT_URL="${{ env.RUSTY_LUCENE_PROJECT_URL }}"
-          PROJECT_ID=$(echo "$PROJECT_URL" | sed -n 's#.*/projects/\([0-9]*\)/.*#\1#p')
+          PROJECT_ID=$(echo "$PROJECT_URL" | sed -n 's#.*/projects/\([0-9]*\)/.*##p')
           
           if [ -z "$PROJECT_ID" ]; then
             echo "::warning::Could not extract project ID from URL: $PROJECT_URL"
@@ -265,7 +263,7 @@ jobs:
           curl -s -X PATCH -H "Authorization: Bearer $GITHUB_TOKEN" \
             -H "Accept: application/vnd.github+json" \
             -H "Content-Type: application/json" \
-            -d "{\"field_id\": \"$STATUS_FIELD_ID\", \"value\": {\"option_id\": $READY_OPTION_ID}}" \
+            -d "{"field_id": "$STATUS_FIELD_ID", "value": {"option_id": $READY_OPTION_ID}}" \
             "https://api.github.com/projects/$PROJECT_ID/items/$ITEM_ID"
           
           echo "✓ Updated project status to 'Ready'"
@@ -275,8 +273,8 @@ jobs:
           echo "## Software Factory Explore Summary"
           echo ""
           echo "**Issue:** #${{ steps.issue.outputs.issue-number }}"
-          echo " - ${{ steps.issue-details.outputs.title }}"
+          echo " - $\{{ steps.issue-details.outputs.title }}"
           echo "**Author:** @${{ steps.issue-details.outputs.author }}"
           echo ""
           echo "### Explore Results"
-          echo "- Generated proposal files: ${{ steps.check-proposals.outputs.has-proposals }}"
+          echo "- Generated proposal files: $\{{ steps.check-proposals.outputs.has-proposals }}"
