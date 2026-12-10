@@ -60,7 +60,7 @@ jobs:
             exit 1
           fi
           echo "issue-number=$ISSUE_NUMBER" >> $GITHUB_OUTPUT
-          echo "Issue number: $ISSUE_NUMBER
+          echo "Issue number: $ISSUE_NUMBER"
 
       - name: Get issue details
         id: issue-details
