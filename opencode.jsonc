@@ -1,5 +1,33 @@
 {
   "$schema": "https://opencode.ai/config.json",
+  // ---- LSP Support ----
+  // Plugin for OpenCode V2 LSP support (provides lsp tool and diagnostics).
+  // See: https://github.com/christensenjairus/opencode-v2-lsp-support
+  "plugins": ["/Users/aaronmcohen/Projects/rusty_lucene/.opencode/plugins/opencode-v2-lsp-support"],
+  // Language Server Protocol configuration for rust, java, bash, Makefile, and Github Actions.
+  // Requires: rust-analyzer, jdtls (Java 21+), bash-language-server, make-ls, yaml-language-server.
+  "lsp": {
+    "rust": {
+      "command": ["rust-analyzer"],
+      "extensions": [".rs"]
+    },
+    "java": {
+      "command": ["jdtls", "serve"],
+      "extensions": [".java"]
+    },
+    "bash": {
+      "command": ["bash-language-server", "start"],
+      "extensions": [".sh", ".bash", ".zsh"]
+    },
+    "make": {
+      "command": ["/Users/aaronmcohen/.local/bin/make-ls"],
+      "extensions": [".mk", ".make", "Makefile", "makefile"]
+    },
+    "yaml-ls": {
+      "command": ["yaml-language-server", "--stdio"],
+      "extensions": [".yaml", ".yml"]
+    }
+  },
 
   // ---- Model ----
   // Default model used when no session or agent model is selected.
