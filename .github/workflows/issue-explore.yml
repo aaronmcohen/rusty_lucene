@@ -135,7 +135,6 @@ jobs:
           opencode run \
             --title "Software Factory Explore - Issue #$ISSUE_NUMBER" \
             --auto \
-            --skill openspec-explore \
             "Explore the following GitHub Issue for the Software Factory.
             Analyze the requirements, identify any open questions, and clarify what needs to be built.
 
