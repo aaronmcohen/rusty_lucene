@@ -148,7 +148,7 @@ jobs:
           # Write issue body to a file to avoid shell command injection
           # issues when opencode processes the message (e.g., Rust crate names
           # like "inventory" or "linkme" being interpreted as commands)
-          echo "$ISSUE_BODY" > /tmp/issue_body.txt
+          printf '%s' "$ISSUE_BODY" > /tmp/issue_body.txt
 
           opencode run \
             --title "Software Factory Explore - Issue #$ISSUE_NUMBER" \
