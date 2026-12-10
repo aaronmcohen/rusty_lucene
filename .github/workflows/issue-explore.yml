@@ -151,12 +151,13 @@ jobs:
           printf '%s' "$ISSUE_BODY" > /tmp/issue_body.txt
 
           # Sanitize issue body to prevent shell command injection from crate names
-          # Replace 'inventory' and 'linkme' with safe placeholders
-          sed -i 's/inventory/INVENTORY_CRATE/g; s/linkme/LINKME_CRATE/g' /tmp/issue_body.txt
+          # Replace problematic words with safe placeholders
+          sed -i 's/\binventory\b/INVENTORY_CRATE/g; s/\blinkme\b/LINKME_CRATE/g' /tmp/issue_body.txt
 
           opencode run \
             --title "Software Factory Explore - Issue #$ISSUE_NUMBER" \
             --auto \
+            --standalone \
             --file /tmp/issue_body.txt \
             --message "Explore the GitHub Issue and identify open questions." > /tmp/openspec_explore_output.txt 2>&1
 
