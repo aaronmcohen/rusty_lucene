@@ -38,32 +38,6 @@ jobs:
         with:
           persist-credentials: true
 
-      # ---- Language Server Installation ----
-      # Install language servers for LSP support in OpenCode configuration
-      - name: Install make-ls (Makefile language server)
-        run: |
-          curl -sL "https://github.com/owenrumney/make-ls/releases/latest/make-ls_linux_x64.tar.gz" -o /tmp/make-ls.tar.gz
-          tar -xzf /tmp/make-ls.tar.gz -C /tmp/
-          mv /tmp/make-ls /usr/local/bin/make-ls
-          chmod +x /usr/local/bin/make-ls
-          make-ls --version || echo "make-ls installed"
-
-      - name: Install bash-language-server
-        run: npm install -g bash-language-server
-
-      - name: Install yaml-language-server
-        run: npm install -g yaml-language-server
-
-      - name: Install jdtls (Java language server)
-        run: |
-          # Install Java 21+ (required for jdtls)
-          sudo apt-get update && sudo apt-get install -y openjdk-21-jdk-headless
-          # Install jdtls via SDKMAN
-          curl -s "https://get.sdkman.io" | bash
-          source "$HOME/.sdkman/bin/sdkman-init.sh"
-          sdk install java 21.0.2-tem
-          sdk install jdtls
-
       - name: Validate inference configuration
         run: |
           if [ -z "$INFERENCE_BASEURL" ]; then
