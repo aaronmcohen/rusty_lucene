@@ -23,6 +23,7 @@ env:
 jobs:
   explore-issue:
     name: "Explore GitHub Issue for Software Factory"
+    environment: CI
     runs-on: ubuntu-latest
     if: |
       github.event_name == 'issues' ||

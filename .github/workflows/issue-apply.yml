@@ -26,8 +26,8 @@ env:
 
 jobs:
   apply-change:
-    environment: GITHUB_ACTIONS
     name: "Apply OpenSpec Change for Issue"
+    environment: CI
     runs-on: ubuntu-latest
     if: |
       github.event_name == 'issues' ||
