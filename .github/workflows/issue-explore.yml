@@ -150,6 +150,10 @@ jobs:
           # like "inventory" or "linkme" being interpreted as commands)
           printf '%s' "$ISSUE_BODY" > /tmp/issue_body.txt
 
+          # Sanitize issue body to prevent shell command injection from crate names
+          # Replace 'inventory' and 'linkme' with safe placeholders
+          sed -i 's/inventory/INVENTORY_CRATE/g; s/linkme/LINKME_CRATE/g' /tmp/issue_body.txt
+
           opencode run \
             --title "Software Factory Explore - Issue #$ISSUE_NUMBER" \
             --auto \
