@@ -104,6 +104,17 @@ jobs:
           EOF
           echo "OpenCode configured for Red Hat OpenShift AI"
 
+      - name: Install opencode CLI
+        shell: bash
+        run: |
+          if ! command -v opencode &> /dev/null; then
+            echo "Installing opencode CLI via npm..."
+            npm install -g @opencode/cli
+          else
+            echo "opencode CLI already installed: $(opencode --version)"
+          fi
+          echo "OpenCode CLI version: $(opencode --version)"
+
       - name: Run OpenSpec Explore
         id: openspec-explore
         shell: bash

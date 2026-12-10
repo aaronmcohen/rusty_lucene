@@ -98,6 +98,17 @@ jobs:
           }
           EOF
 
+      - name: Install opencode CLI
+        shell: bash
+        run: |
+          if ! command -v opencode &> /dev/null; then
+            echo "Installing opencode CLI via npm..."
+            npm install -g @opencode/cli
+          else
+            echo "opencode CLI already installed: $(opencode --version)"
+          fi
+          echo "OpenCode CLI version: $(opencode --version)"
+
       - name: Find associated OpenSpec change
         id: find-change
         shell: bash
