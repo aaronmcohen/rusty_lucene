@@ -214,7 +214,7 @@ jobs:
           echo "Updating GitHub Project status to 'Ready' for Issue #$ISSUE_NUMBER"
           
           PROJECT_URL="${{ env.RUSTY_LUCENE_PROJECT_URL }}"
-          PROJECT_ID=$(echo "$PROJECT_URL" | sed -n 's#.*/projects/\([0-9]*\)/.*##p')
+          PROJECT_ID=$(echo "$PROJECT_URL" | sed -n 's#.*/projects/\([0-9]*\)/.*#1#p')
           
           if [ -z "$PROJECT_ID" ]; then
             echo "::warning::Could not extract project ID from URL: $PROJECT_URL"
