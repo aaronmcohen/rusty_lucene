@@ -1,23 +1,21 @@
-name: "Software Factory - Sync and Archive"
+name: "Software Factory - Sync, Verify, and Archive"
 
 on:
-  issues:
-    types: [closed]
   workflow_dispatch:
     inputs:
       issue-number:
-        description: "GitHub Issue number to process"
+        description: "GitHub Issue number to process (optional, will auto-detect)"
         required: false
         type: string
       change-name:
-        description: "Name of the OpenSpec change to archive"
+        description: "Name of the OpenSpec change (optional, will auto-detect)"
         required: false
         type: string
 
 permissions:
   contents: write
-  issues: read
-  pull-requests: read
+  issues: write
+  pull-requests: write
 
 env:
   INFERENCE_BASEURL: ${{ vars.INFERENCE_BASEURL }}
@@ -25,8 +23,8 @@ env:
   RUSTY_LUCENE_PROJECT_URL: "https://github.com/users/aaronmcohen/projects/3/views/1"
 
 jobs:
-  sync-archive:
-    name: "Sync Specs and Archive Change"
+  verify-and-archive:
+    name: "Verify and Archive OpenSpec Change"
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -51,14 +49,13 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             ISSUE_NUMBER="${{ github.event.inputs.issue-number }}"
-          else
-            ISSUE_NUMBER="${{ github.event.issue.number }}"
           fi
           if [ -z "$ISSUE_NUMBER" ]; then
-            echo "::error::Could not determine issue number"
+            echo "::error::Could not determine issue number. Please provide issue-number input."
             exit 1
           fi
           echo "issue-number=$ISSUE_NUMBER" >> $GITHUB_OUTPUT
+          echo "Issue number: $ISSUE_NUMBER"
 
       - name: Get issue details
         id: issue-details
@@ -73,6 +70,8 @@ jobs:
             core.setOutput('title', issue.data.title);
             core.setOutput('state', issue.data.state);
             core.setOutput('url', issue.data.html_url);
+            core.setOutput('author', issue.data.user.login);
+            core.setOutput('labels', issue.data.labels.map(l => l.name).join(', '));
 
       - name: Setup OpenCode for Red Hat OpenShift AI
         shell: bash
@@ -96,6 +95,7 @@ jobs:
             "model": "openshift/granite-4-2-30b"
           }
           EOF
+          echo "OpenCode configured for Red Hat OpenShift AI"
 
       - name: Find associated OpenSpec change
         id: find-change
@@ -141,33 +141,45 @@ jobs:
           echo "change-name=$CHANGE_NAME" >> $GITHUB_OUTPUT
           echo "Found change: $CHANGE_NAME"
 
-      - name: Sync specs from change
-        id: sync-specs
+      - name: Run OpenSpec Verify Change
+        id: verify-change
         shell: bash
         env:
           OPENSPEC_PROJECT_ROOT: ${{ github.workspace }}
         run: |
           CHANGE_NAME="${{ steps.find-change.outputs.change-name }}"
           
-          echo "Syncing specs for change: $CHANGE_NAME"
+          echo "Running OpenSpec Verify Change for: $CHANGE_NAME"
           
-          SYNC_INSTRUCTIONS=$(opencode instructions specs --change "$CHANGE_NAME" --json 2>/dev/null || true)
+          # Get verify instructions
+          VERIFY_INSTRUCTIONS=$(opencode instructions verify --change "$CHANGE_NAME" --json 2>/dev/null || true)
           
-          if [ -z "$SYNC_INSTRUCTIONS" ] || echo "$SYNC_INSTRUCTIONS" | grep -q "error\|Error"; then
-            echo "::warning::No delta specs found for change '$CHANGE_NAME'. Skipping sync."
-            echo "sync-done=false" >> $GITHUB_OUTPUT
+          if [ -z "$VERIFY_INSTRUCTIONS" ] || echo "$VERIFY_INSTRUCTIONS" | grep -q "error\|Error"; then
+            echo "::warning::Could not get verify instructions for change '$CHANGE_NAME'"
+            echo "verify-passed=false" >> $GITHUB_OUTPUT
             exit 0
           fi
           
-          echo "Sync instructions retrieved"
+          echo "Verify instructions retrieved"
           
-          opencode sync-specs --change "$CHANGE_NAME" --json || true
+          # Run verify - capture output
+          VERIFY_OUTPUT=$(opencode verify --change "$CHANGE_NAME" --json 2>&1)
+          VERIFY_EXIT_CODE=$?
           
-          echo "sync-done=true" >> $GITHUB_OUTPUT
-          echo "✓ Specs synced successfully"
+          echo "Verify exit code: $VERIFY_EXIT_CODE"
+          echo "Verify output: $VERIFY_OUTPUT"
+          
+          # Check if verification passed (exit code 0 means passed)
+          if [ $VERIFY_EXIT_CODE -eq 0 ]; then
+            echo "verify-passed=true" >> $GITHUB_OUTPUT
+            echo "✓ Verify passed for change: $CHANGE_NAME"
+          else
+            echo "verify-passed=false" >> $GITHUB_OUTPUT
+            echo "✗ Verify failed for change: $CHANGE_NAME"
+          fi
 
-      - name: Archive completed change
-        if: steps.sync-specs.outputs.sync-done == 'true'
+      - name: Run OpenSpec Archive Change
+        if: steps.verify-change.outputs.verify-passed == 'true'
         id: archive-change
         shell: bash
         env:
@@ -175,79 +187,149 @@ jobs:
         run: |
           CHANGE_NAME="${{ steps.find-change.outputs.change-name }}"
           
-          echo "Archiving change: $CHANGE_NAME"
+          echo "Running OpenSpec Archive Change for: $CHANGE_NAME"
           
-          opencode archive --change "$CHANGE_NAME" --json || true
+          # Archive the change
+          ARCHIVE_OUTPUT=$(opencode archive --change "$CHANGE_NAME" --json 2>&1)
+          ARCHIVE_EXIT_CODE=$?
           
-          echo "✓ Change archived successfully"
+          echo "Archive exit code: $ARCHIVE_EXIT_CODE"
+          echo "Archive output: $ARCHIVE_OUTPUT"
+          
+          if [ $ARCHIVE_EXIT_CODE -eq 0 ]; then
+            echo "✓ Change archived successfully: $CHANGE_NAME"
+          else
+            echo "::warning::Archive may have issues, continuing..."
+          fi
 
-      - name: Update GitHub Project status to Done
-        if: always()
+      - name: Create branch for archived change
+        if: steps.archive-change.outcome == 'success' || steps.verify-change.outputs.verify-passed == 'true'
+        id: create-branch
         shell: bash
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          ISSUE_NUMBER="${{ steps.issue.outputs.issue-number }}"
+          CHANGE_NAME="${{ steps.find-change.outputs.change-name }}"
           
-          echo "Updating GitHub Project status for closed Issue #$ISSUE_NUMBER"
+          # The archive workflow moves the change to openspec/changes/<name>/archive/
+          # We need to create a branch with the archived changes for PR creation
           
-          PROJECT_URL="${{ env.RUSTY_LUCENE_PROJECT_URL }}"
-          PROJECT_ID=$(echo "$PROJECT_URL" | sed -n 's#.*/projects/\([0-9]*\)/.*#\1#p')
+          BRANCH_NAME="sf-archive-${CHANGE_NAME}-$(date +%s)"
           
-          if [ -z "$PROJECT_ID" ]; then
-            echo "::warning::Could not extract project ID"
-            exit 0
+          # Check if the archive directory exists
+          ARCHIVE_DIR="openspec/changes/$CHANGE_NAME/archive"
+          if [ -d "$ARCHIVE_DIR" ]; then
+            # The change has been archived, create a branch for PR
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            
+            # Create a new branch from current HEAD
+            git checkout -b "$BRANCH_NAME"
+            
+            # Add and commit any changes (archive should have committed)
+            git add -A
+            if ! git diff --cached --quiet; then
+              git commit -m "Archive OpenSpec change: $CHANGE_NAME"
+            fi
+            
+            git push origin "$BRANCH_NAME"
+            
+            echo "branch-name=$BRANCH_NAME" >> $GITHUB_OUTPUT
+            echo "✓ Created branch: $BRANCH_NAME"
+          else
+            echo "::warning::Archive directory not found: $ARCHIVE_DIR"
+            echo "branch-name=" >> $GITHUB_OUTPUT
           fi
-          
-          ITEMS=$(curl -s -H "Authorization: Bearer $GITHUB_TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/projects/$PROJECT_ID/items?query=issue:$ISSUE_NUMBER")
-          
-          ITEM_ID=$(echo "$ITEMS" | grep -o '"id": [0-9]*' | head -1 | grep -o '[0-9]*')
-          
-          if [ -z "$ITEM_ID" ]; then
-            echo "::warning::Could not find project item for issue #$ISSUE_NUMBER"
-            exit 0
-          fi
-          
-          FIELD_CONFIG=$(curl -s -H "Authorization: Bearer $GITHUB_TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/projects/$PROJECT_ID/fields")
-          
-          STATUS_FIELD_ID=$(echo "$FIELD_CONFIG" | grep -o '"id": "[^"]*"' | head -1 | cut -d'"' -f4)
-          
-          if [ -z "$STATUS_FIELD_ID" ]; then
-            echo "::warning::Could not determine status field ID"
-            exit 0
-          fi
-          
-          FIELD_OPTIONS=$(curl -s -H "Authorization: Bearer $GITHUB_TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/projects/$PROJECT_ID/fields/$STATUS_FIELD_ID")
-          
-          DONE_OPTION_ID=$(echo "$FIELD_OPTIONS" | grep -iE "(done|completed|closed)" | grep -o '"id": [0-9]*' | head -1 | grep -o '[0-9]*')
-          
-          if [ -z "$DONE_OPTION_ID" ]; then
-            echo "::warning::Could not find 'Done' option ID"
-            exit 0
-          fi
-          
-          curl -s -X PATCH -H "Authorization: Bearer $GITHUB_TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            -H "Content-Type: application/json" \
-            -d "{\"field_id\": \"$STATUS_FIELD_ID\", \"value\": {\"option_id\": $DONE_OPTION_ID}}" \
-            "https://api.github.com/projects/$PROJECT_ID/items/$ITEM_ID"
-          
-          echo "✓ Updated project status to 'Done'"
+
+      - name: Create Pull Request
+        if: steps.create-branch.outputs.branch-name != ''
+        id: create-pr
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const branchName = '${{ steps.create-branch.outputs.branch-name }}';
+            const issueNumber = '${{ steps.issue.outputs.issue-number }}';
+            const issueTitle = '${{ steps.issue-details.outputs.title }}';
+            const issueAuthor = '${{ steps.issue-details.outputs.author }}';
+            const issueUrl = '${{ steps.issue-details.outputs.url }}';
+            const changeName = '${{ steps.find-change.outputs.change-name }}';
+            
+            const title = `Software Factory Archive: ${changeName}`;
+            
+            const body = `## Archive Summary
+
+            **Original Issue:** #${issueNumber} - [${issueTitle}](https://github.com/${{ github.repository }}/issues/${issueNumber}) by @${issueAuthor}
+
+            **Change Archived:** ${changeName}
+
+            This pull request contains the archived changes from the OpenSpec development process.
+
+            ### What was done:
+            1. Verified the implementation against the specification
+            2. Archived the change (updated main specs with delta changes)
+
+            ### Next Steps:
+            - Review the changes in this PR
+            - Merge to complete the archiving process
+            - The issue will be automatically closed when this PR is closed
+
+            _This PR was generated automatically by the Software Factory workflow._`;
+
+            const baseBranch = '${{ github.ref_name }}';
+
+            const pr = await github.rest.pulls.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: title,
+              head: branchName,
+              base: baseBranch,
+              body: body
+            });
+
+            console.log(`Created PR #${pr.data.number}`);
+            core.setOutput('pr-number', pr.data.number);
+
+      - name: Link PR to Issue
+        if: steps.create-pr.outputs.pr-number != ''
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const issueNumber = '${{ steps.issue.outputs.issue-number }}';
+            const prNumber = '${{ steps.create-pr.outputs.pr-number }}';
+            
+            // Add a comment to the issue with the PR link
+            const commentBody = `## Software Factory Archive Complete
+
+            The OpenSpec change has been verified and archived.
+
+            **Pull Request:** #${prNumber}
+            **Change:** ${{ steps.find-change.outputs.change-name }}
+
+            This issue will be automatically closed when the pull request is closed.
+
+            _This comment was generated by the Software Factory workflow._`;
+
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: issueNumber,
+              body: commentBody
+            });
+
+            console.log("Linked PR to issue with comment");
 
       - name: Summary
         run: |
-          echo "## Software Factory Sync/Archive Summary"
+          echo "## Software Factory Verify/Archive Summary"
           echo ""
           echo "**Issue:** #${{ steps.issue.outputs.issue-number }}"
           echo " - ${{ steps.issue-details.outputs.title }}"
           echo "**Change:** ${{ steps.find-change.outputs.change-name }}"
           echo ""
           echo "### Results"
-          echo "- Specs synced: ${{ steps.sync-specs.outputs.sync-done }}"
-          echo "- Change archived: true
+          echo "- Verify passed: ${{ steps.verify-change.outputs.verify-passed }}"
+          echo "- Branch created: ${{ steps.create-branch.outputs.branch-name }}"
+          echo "- PR created: ${{ steps.create-pr.outputs.pr-number }}"
+          echo ""
+          echo "### Next Steps"
+          echo "1. Review the pull request"
+          echo "2. Merge to complete archiving"
+          echo "3. The issue will be automatically closed when the PR is closed"

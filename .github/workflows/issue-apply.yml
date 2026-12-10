@@ -175,6 +175,17 @@ jobs:
           
           echo "Apply complete"
 
+      - name: Dispatch Sync Archive Workflow
+        if: always()
+        uses: peter-evans/workflow-dispatch@v3
+        with:
+          repository: ${{ github.repository }}
+          workflow: issue-sync-archive.yml
+          ref: ${{ github.ref }}
+          inputs: |
+            issue-number: ${{ steps.issue.outputs.issue-number }}
+            change-name: ${{ steps.find-change.outputs.change-name }}
+
       - name: Update GitHub Project status to In Review
         if: always()
         shell: bash
