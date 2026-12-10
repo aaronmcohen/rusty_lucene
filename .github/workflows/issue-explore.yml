@@ -148,11 +148,10 @@ jobs:
           # Write issue body to a file to avoid shell command injection
           # issues when opencode processes the message (e.g., Rust crate names
           # like "inventory" or "linkme" being interpreted as commands)
-          printf '%s' "$ISSUE_BODY" > /tmp/issue_body.txt
-
           # Sanitize issue body to prevent shell command injection from crate names
-          # Replace problematic words with safe placeholders
-          sed -i 's/\binventory\b/INVENTORY_CRATE/g; s/\blinkme\b/LINKME_CRATE/g' /tmp/issue_body.txt
+          # Replace problematic words with safe placeholders BEFORE writing to file
+          ISSUE_BODY_SANITIZED=$(echo "$ISSUE_BODY" | sed 's/\binventory\b/INVENTORY_CRATE/g; s/\blinkme\b/LINKME_CRATE/g')
+          printf '%s' "$ISSUE_BODY_SANITIZED" > /tmp/issue_body.txt
 
           opencode run \
             --title "Software Factory Explore - Issue #$ISSUE_NUMBER" \
