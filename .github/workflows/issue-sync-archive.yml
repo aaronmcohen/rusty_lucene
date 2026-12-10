@@ -27,7 +27,7 @@ env:
 jobs:
   sync-verify-archive:
     name: "Sync, Verify, Archive, and Create PR"
-    environment: CI
+    environment: GITHUB_ACTIONS
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
