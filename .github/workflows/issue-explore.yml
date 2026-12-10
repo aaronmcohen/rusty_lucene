@@ -153,6 +153,11 @@ jobs:
           ISSUE_BODY_SANITIZED=$(echo "$ISSUE_BODY" | sed 's/\binventory\b/INVENTORY_CRATE/g; s/\blinkme\b/LINKME_CRATE/g')
           printf '%s' "$ISSUE_BODY_SANITIZED" > /tmp/issue_body.txt
 
+          # Debug: Print first 500 chars of sanitized body
+          echo "DEBUG: First 500 chars of sanitized body:"
+          head -c 500 /tmp/issue_body.txt || true
+          echo ""
+          
           opencode run \
             --title "Software Factory Explore - Issue #$ISSUE_NUMBER" \
             --auto \
