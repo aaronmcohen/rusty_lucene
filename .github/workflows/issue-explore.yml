@@ -145,9 +145,15 @@ jobs:
           echo "Author: @$ISSUE_AUTHOR"
           echo "Labels: $ISSUE_LABELS"
 
+          # Write issue body to a file to avoid shell command injection
+          # issues when opencode processes the message (e.g., Rust crate names
+          # like "inventory" or "linkme" being interpreted as commands)
+          echo "$ISSUE_BODY" > /tmp/issue_body.txt
+
           opencode run \
             --title "Software Factory Explore - Issue #$ISSUE_NUMBER" \
             --auto \
+            --file /tmp/issue_body.txt \
             "Explore the following GitHub Issue for the Software Factory.
             Analyze the requirements, identify any open questions, and clarify what needs to be built.
 
@@ -155,9 +161,6 @@ jobs:
             ISSUE_TITLE: $ISSUE_TITLE
             ISSUE_AUTHOR: @$ISSUE_AUTHOR
             ISSUE_LABELS: $ISSUE_LABELS
-
-            Issue Description:
-            $ISSUE_BODY
 
             Follow the OpenSpec explore process to:
             1. Analyze the issue requirements thoroughly
