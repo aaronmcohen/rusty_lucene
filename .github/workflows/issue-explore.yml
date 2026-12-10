@@ -120,11 +120,11 @@ jobs:
         run: |
           # Configure git user identity for opencode server git operations
           # (session commits, repository state management, etc.)
-          git config --global user.email "openhack-agent@users.noreply.github.com"
-          git config --global user.name "speckit-agent"
-          git config --global init.defaultBranch main
-          echo "Git configuration:"
-          git config --global --list
+          git config user.email "openhack-agent@users.noreply.github.com"
+          git config user.name "speckit-agent"
+          git config init.defaultBranch main
+          echo "Git configuration (local):"
+          git config --local --list
           echo "Git status:"
           git status --short
 
