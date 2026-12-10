@@ -26,6 +26,7 @@ env:
 
 jobs:
   sync-verify-archive:
+    environment: GITHUB_ACTIONS
     name: "Sync, Verify, Archive, and Create PR"
     runs-on: ubuntu-latest
     steps:
@@ -176,7 +177,6 @@ jobs:
           
           echo "Running OpenSpec verify-change for: $CHANGE_NAME"
           
-          # Get verify instructions
           VERIFY_INSTRUCTIONS=$(opencode instructions verify --change "$CHANGE_NAME" --json 2>/dev/null || true)
           
           if [ -z "$VERIFY_INSTRUCTIONS" ] || echo "$VERIFY_INSTRUCTIONS" | grep -q "error\|Error"; then
@@ -187,7 +187,6 @@ jobs:
           
           echo "Verify instructions retrieved"
           
-          # Run verify - this checks the code against the change
           opencode verify --change "$CHANGE_NAME" --json || true
           
           echo "verify-done=true" >> $GITHUB_OUTPUT
