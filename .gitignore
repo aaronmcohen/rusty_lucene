@@ -16,8 +16,6 @@ target
 # rustc will dump stack traces when hitting an internal compiler error to PWD
 rustc-ice-*.txt
 
-# OpenCode agent configuration and plugins (not tracked, generated locally)
-.opencode/
 
 # RustRover
 #  JetBrains specific template is maintained in a separate JetBrains.gitignore that can

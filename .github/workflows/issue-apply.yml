@@ -126,6 +126,60 @@ jobs:
           fi
           echo "OpenCode CLI version: $(opencode --version)"
 
+      - name: Install LSP Language Servers
+        shell: bash
+        run: |
+          echo "Installing LSP language servers for OpenCode LSP support..."
+          
+          # Install rust-analyzer for Rust files
+          if ! command -v rust-analyzer &> /dev/null; then
+            echo "Installing rust-analyzer..."
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --component rust-analyzer
+            # rust-analyzer is installed via rustup, add to PATH
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          echo "rust-analyzer: $(rust-analyzer --version 2>/dev/null || echo 'not found')"
+          
+          # Install jdtls for Java files
+          if ! command -v jdtls &> /dev/null; then
+            echo "Installing jdtls..."
+            mkdir -p $HOME/.local/share/jdtls
+            # Download and extract jdtls (using a recent stable version)
+            JDTLS_VERSION="0.24.1"
+            curl -sL "https://github.com/eclipse-jdt/ls/releases/download/$JDTLS_VERSION/jdtls-$JDTLS_VERSION-linux.gtk.x86_64.tar.gz" | tar -xz -C $HOME/.local/share/jdtls --strip-components=1
+          fi
+          echo "jdtls: $(jdtls --version 2>/dev/null || echo 'not found')"
+          
+          # Install bash-language-server for bash scripts
+          if ! command -v bash-language-server &> /dev/null; then
+            echo "Installing bash-language-server..."
+            npm install -g bash-language-server
+          fi
+          echo "bash-language-server: $(bash-language-server --version 2>/dev/null || echo 'not found')"
+          
+          # Install make-ls for Makefiles
+          if ! command -v make-ls &> /dev/null; then
+            echo "Installing make-ls..."
+            npm install -g make-ls
+          fi
+          echo "make-ls: $(make-ls --version 2>/dev/null || echo 'not found')"
+          
+          # Install yaml-language-server for YAML files
+          if ! command -v yaml-language-server &> /dev/null; then
+            echo "Installing yaml-language-server..."
+            npm install -g yaml-language-server
+          fi
+          echo "yaml-language-server: $(yaml-language-server --version 2>/dev/null || echo 'not found')"
+          
+          # Install vscode-json-language-server for JSON files
+          if ! command -v vscode-json-language-server &> /dev/null; then
+            echo "Installing vscode-json-language-server..."
+            npm install -g @vscode/json-language-server
+          fi
+          echo "vscode-json-language-server: $(vscode-json-language-server --version 2>/dev/null || echo 'not found')"
+          
+          echo "All LSP language servers installed successfully"
+
       - name: Find associated OpenSpec change
         id: find-change
         shell: bash
