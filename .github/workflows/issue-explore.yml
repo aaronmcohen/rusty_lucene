@@ -212,7 +212,7 @@ jobs:
           echo ""
 
           # Save the exit code for later use
-          echo "opencode-exit-code=$OPENCODE_EXIT_CODE" >> $GITHUB_OUTPUT
+          printf "opencode-exit-code=%s\n" "$OPENCODE_EXIT_CODE" >> $GITHUB_OUTPUT
 
           # Do NOT fail the step here - we want to continue to the fallback handling
           # The step will report success, but we track the failure in the output
@@ -230,15 +230,22 @@ jobs:
           echo "DEBUG: opencode exit code from previous step: $OPENSPEC_EXIT_CODE"
 
           # CRITICAL FIX: Check opencode exit code FIRST before attempting to parse output.
-          # If opencode failed, generate fallback questions immediately.
-          # This prevents the fallback from being skipped when grep accidentally matches
-          # content in the failed opencode output (e.g., JavaScript code with shell commands).
+          # If opencode failed, we post an error message instead of fallback questions.
+          # This ensures the actual error from opencode is visible to users.
           if [ "$OPENSPEC_EXIT_CODE" != "0" ]; then
-            echo "DEBUG: opencode failed with exit code $OPENSPEC_EXIT_CODE, generating fallback questions"
-            # Generate fallback questions based on the issue title and body
-            FALLBACK_QUESTIONS="The automated exploration could not complete due to CI environment constraints. Please review the following:\n\n1. **Target version & compatibility definition**: Which exact upstream snapshot is the target — a release tag, a commit SHA, or moving main?\n2. **JNI layer design**: Which bridge technology should be used — classic JNI, Java 25 Foreign Function & Memory (Panama/FFM), or both?\n3. **Compatibility (drop-in) jar**: Does the compatibility layer need to support JPMS modules and Automatic-Module-Name?\n4. **SPI implementation**: How should the Rust SPI registry work — inventory, linkme, or a custom registry?\n5. **Test scope**: Are all 792+ Lucene core unit tests required, or only a subset?\n\nSee the issue for full context and detailed open questions."
-            QUESTIONS="$FALLBACK_QUESTIONS"
-            echo "DEBUG: Using fallback questions due to opencode failure"
+            echo "DEBUG: opencode failed with exit code $OPENSPEC_EXIT_CODE, posting error message"
+            # Read the opencode output to get the actual error message
+            ERROR_MSG="OpenSpec Explore failed with exit code $OPENSPEC_EXIT_CODE.\\n\\n"
+            if [ -f /tmp/openspec_explore_output.txt ]; then
+              # Extract any error lines from the opencode output
+              ERROR_LINES=$(grep -iE "(error|failed|exception|panic)" /tmp/openspec_explore_output.txt 2>/dev/null | head -20)
+              if [ -n "$ERROR_LINES" ]; then
+                ERROR_MSG="${ERROR_MSG}Error details:\\n\\`\\`\\`\\n${ERROR_LINES}\\n\\`\\`\\`\\n\\n"
+              fi
+            fi
+            ERROR_MSG="${ERROR_MSG}This may be due to the opencode agent attempting to interpret the issue body markdown as shell commands. The issue body contains markdown formatting (backticks, code blocks) that may be misinterpreted in the CI environment."
+            QUESTIONS="$ERROR_MSG"
+            echo "DEBUG: Using error message due to opencode failure"
           elif [ -f /tmp/openspec_explore_output.txt ]; then
             # Debug: Show the file size and first 500 bytes
             echo "DEBUG: File size: $(wc -c < /tmp/openspec_explore_output.txt) bytes"
