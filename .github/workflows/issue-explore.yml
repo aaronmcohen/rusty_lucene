@@ -160,12 +160,29 @@ jobs:
           head -c 500 /tmp/issue_body.txt || true
           echo ""
           
+          # Debug: Show the opencode command being run
+          echo "DEBUG: Running opencode with file: /tmp/issue_body.txt"
+          echo "DEBUG: File size: $(wc -c < /tmp/issue_body.txt) bytes"
+          
           opencode run \
             --title "Software Factory Explore - Issue #$ISSUE_NUMBER" \
             --auto \
             --standalone \
             --file /tmp/issue_body.txt \
             --message "Explore the GitHub Issue and identify open questions." > /tmp/openspec_explore_output.txt 2>&1
+          
+          # Debug: Show the exit code and output
+          OPENCODE_EXIT_CODE=$?
+          echo "DEBUG: opencode exit code: $OPENCODE_EXIT_CODE"
+          echo "DEBUG: opencode output (first 2000 chars):"
+          head -c 2000 /tmp/openspec_explore_output.txt || true
+          echo ""
+          
+          # Fail the step if opencode failed
+          if [ $OPENCODE_EXIT_CODE -ne 0 ]; then
+            echo "::error::opencode command failed with exit code $OPENCODE_EXIT_CODE"
+            exit 1
+          fi
 
       - name: Extract open questions from explore output
         id: extract-questions
