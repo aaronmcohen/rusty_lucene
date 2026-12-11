@@ -30,7 +30,10 @@
     { "action": "external_directory", "resource": "*", "effect": "allow" },
 
     // Interaction and AI helpers
-    { "action": "question",        "resource": "*", "effect": "allow" },
+    // NOTE: In CI environments (GitHub Actions), the 'question' permission must be
+    // denied to prevent opencode from prompting for interactive input (e.g., web search
+    // that requires user confirmation). The workflow will handle fallback messaging.
+    { "action": "question",        "resource": "*", "effect": "deny" },
     { "action": "skill",           "resource": "*", "effect": "allow" },
     { "action": "subagent",        "resource": "*", "effect": "allow" },
 
