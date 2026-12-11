@@ -134,6 +134,7 @@ jobs:
         env:
           OPENSPEC_PROJECT_ROOT: ${{ github.workspace }}
         run: |
+          set +e
 
           ISSUE_NUMBER="${{ steps.issue.outputs.issue-number }}"
           ISSUE_TITLE="${{ steps.issue-details.outputs.title }}"
