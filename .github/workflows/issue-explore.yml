@@ -236,10 +236,26 @@ jobs:
             QUESTIONS="$FALLBACK_QUESTIONS"
           fi
 
+          # DEBUG: Show the raw questions content with byte markers
+          echo "DEBUG: Raw questions content (with byte markers):"
+          echo "$QUESTIONS" | od -c | head -20
+
           # Escape special characters for GitHub Actions output
-          QUESTIONS_ESCAPED=$(printf '%s' "$QUESTIONS" | sed 's/"/\"/g' | tr '\\n' ' ')
+          # IMPORTANT: Use heredoc format for multi-line output to avoid issues with
+          # square brackets [ ] being interpreted as command syntax by GitHub Actions.
+          # The format "name<<EOF" followed by content and "EOF" is the recommended
+          # way to pass multi-line values to GITHUB_OUTPUT.
+          QUESTIONS_ESCAPED=$(printf '%s' "$QUESTIONS" | sed 's/"/\\"/g')
           echo "DEBUG: Extracted questions (first 500 chars): ${QUESTIONS_ESCAPED:0:500}"
-          echo "questions=$QUESTIONS_ESCAPED" >> $GITHUB_OUTPUT
+
+          # Use heredoc format for multi-line output - this is the GitHub Actions
+          # recommended approach for multi-line values and avoids parsing issues
+          # with special characters like [ ], ( ), and other markdown formatting.
+          {
+            echo "questions<<EOF"
+            echo "$QUESTIONS_ESCAPED"
+            echo "EOF"
+          } >> $GITHUB_OUTPUT
 
       - name: Post open questions as issue comment
         # Always run this step - we want to post a comment whether opencode succeeded or failed
@@ -249,6 +265,12 @@ jobs:
           script: |
             const issueNumber = '${{ steps.issue.outputs.issue-number }}';
             const questions = '${{ steps.extract-questions.outputs.questions }}';
+            
+            // Debug: Log the questions being posted
+            console.log("DEBUG: Issue number:", issueNumber);
+            console.log("DEBUG: Questions length:", questions.length);
+            console.log("DEBUG: Questions preview:", questions.substring(0, 200));
+            
             const body = `## OpenSpec Explore Results
 
             The Software Factory exploration has identified the following open questions:
