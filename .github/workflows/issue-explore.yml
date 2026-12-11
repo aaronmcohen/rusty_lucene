@@ -196,6 +196,7 @@ jobs:
           QUESTIONS=""
           if [ -f /tmp/openspec_explore_output.txt ]; then
             # Strip ANSI escape codes from opencode output (colored text)
+            sed -i 's/\\x1b\[[0-9;]*[a-zA-Z]//g' /tmp/openspec_explore_output.txt 2>/dev/null || true
             sed -i 's/\\x1b\[[0-9;]*m//g' /tmp/openspec_explore_output.txt 2>/dev/null || true
             QUESTIONS=$(grep -iE "(question|todo|clarify|open)" /tmp/openspec_explore_output.txt 2>/dev/null || true)
           fi
