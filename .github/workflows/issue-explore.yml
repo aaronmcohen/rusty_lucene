@@ -199,8 +199,10 @@ jobs:
             sed -i 's/\\x1b\[[0-9;]*[a-zA-Z]//g' /tmp/openspec_explore_output.txt 2>/dev/null || true
             sed -i 's/\\x1b\[[0-9;]*m//g' /tmp/openspec_explore_output.txt 2>/dev/null || true
             QUESTIONS=$(grep -iE "(question|todo|clarify|open)" /tmp/openspec_explore_output.txt 2>/dev/null || true)
+          # Escape special characters for GitHub Actions output
+          QUESTIONS_ESCAPED=$(printf '%s' "$QUESTIONS" | sed 's/"/\"/g' | tr '\\n' ' ')
           fi
-          echo "questions=$QUESTIONS" >> $GITHUB_OUTPUT
+          echo "questions=$QUESTIONS_ESCAPED" >> $GITHUB_OUTPUT
 
       - name: Post open questions as issue comment
         if: steps.extract-questions.outputs.questions != ''
