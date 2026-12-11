@@ -165,6 +165,10 @@ jobs:
           echo "DEBUG: Running opencode with file: /tmp/issue_body.txt"
           echo "DEBUG: File size: $(wc -c < /tmp/issue_body.txt) bytes"
           
+          # Debug: Check if opencode binary exists and its version
+          which opencode
+          opencode --version
+          
           opencode run \
             --title "Software Factory Explore - Issue #$ISSUE_NUMBER" \
             --auto \
