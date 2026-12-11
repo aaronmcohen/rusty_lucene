@@ -138,7 +138,7 @@ jobs:
         run: |
           # Ensure questions output is always set, even if script fails
           # This trap catches any failure and sets a default empty output
-          trap "echo questions<<EOF\n\nEOF >> $GITHUB_OUTPUT" ERR
+          trap "echo questions<<END_OF_QUESTIONS\n\nEND_OF_QUESTIONS >> $GITHUB_OUTPUT" ERR
           set +e
 
           ISSUE_NUMBER="${{ steps.issue.outputs.issue-number }}"
@@ -224,7 +224,7 @@ jobs:
         run: |
           # Ensure questions output is always set, even if script fails
           # This trap catches any failure and sets a default empty output
-          trap "echo questions<<EOF\n\nEOF >> $GITHUB_OUTPUT" ERR
+          trap "echo questions<<END_OF_QUESTIONS\n\nEND_OF_QUESTIONS >> $GITHUB_OUTPUT" ERR
           QUESTIONS=""
           OPENSPEC_EXIT_CODE="${{ steps.openspec-explore.outputs.opencode-exit-code }}"
           echo "DEBUG: opencode exit code from previous step: $OPENSPEC_EXIT_CODE"
@@ -364,10 +364,11 @@ jobs:
           # Use heredoc format for multi-line output - this is the GitHub Actions
           # recommended approach for multi-line values and avoids parsing issues
           # with special characters like [ ], ( ), and other markdown formatting.
+          # Use a unique delimiter to avoid conflicts with content.
           {
-            echo "questions<<EOF"
+            echo "questions<<END_OF_QUESTIONS"
             echo "$QUESTIONS_ESCAPED"
-            echo "EOF"
+            echo "END_OF_QUESTIONS"
           } >> $GITHUB_OUTPUT
 
       - name: Post fallback comment if questions extraction failed
@@ -457,7 +458,7 @@ jobs:
         run: |
           # Ensure questions output is always set, even if script fails
           # This trap catches any failure and sets a default empty output
-          trap "echo questions<<EOF\n\nEOF >> $GITHUB_OUTPUT" ERR
+          trap "echo questions<<END_OF_QUESTIONS\n\nEND_OF_QUESTIONS >> $GITHUB_OUTPUT" ERR
           PROPOSAL_FILES=$(find openspec/changes -name "proposal.md" -type f 2>/dev/null | head -20)
           
           if [ -n "$PROPOSAL_FILES" ]; then
@@ -478,7 +479,7 @@ jobs:
         run: |
           # Ensure questions output is always set, even if script fails
           # This trap catches any failure and sets a default empty output
-          trap "echo questions<<EOF\n\nEOF >> $GITHUB_OUTPUT" ERR
+          trap "echo questions<<END_OF_QUESTIONS\n\nEND_OF_QUESTIONS >> $GITHUB_OUTPUT" ERR
           ISSUE_NUMBER="${{ steps.issue.outputs.issue-number }}"
           
           echo "Updating GitHub Project status to 'Ready' for Issue #$ISSUE_NUMBER"
@@ -542,7 +543,7 @@ jobs:
         run: |
           # Ensure questions output is always set, even if script fails
           # This trap catches any failure and sets a default empty output
-          trap "echo questions<<EOF\n\nEOF >> $GITHUB_OUTPUT" ERR
+          trap "echo questions<<END_OF_QUESTIONS\n\nEND_OF_QUESTIONS >> $GITHUB_OUTPUT" ERR
           echo "## Software Factory Explore Summary"
           echo ""
           echo "**Issue:** #${{ steps.issue.outputs.issue-number }}"
