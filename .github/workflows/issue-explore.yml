@@ -168,6 +168,8 @@ jobs:
             --title "Software Factory Explore - Issue #$ISSUE_NUMBER" \
             --auto \
             --standalone \
+            --log-level debug \
+            --print-logs \
             --file /tmp/issue_body.txt \
             --message "Explore the GitHub Issue and identify open questions." > /tmp/openspec_explore_output.txt 2>&1
           
