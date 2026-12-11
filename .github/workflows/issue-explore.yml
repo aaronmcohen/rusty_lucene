@@ -31,7 +31,7 @@ jobs:
        github.event.inputs.issue-number != '')
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           persist-credentials: true
           submodules: recursive
@@ -65,7 +65,7 @@ jobs:
 
       - name: Get issue details
         id: issue-details
-        uses: actions/github-script@v7
+        uses: actions/github-script@v8
         with:
           script: |
             const issue = await github.rest.issues.get({
@@ -136,9 +136,7 @@ jobs:
           OPENSPEC_PROJECT_ROOT: ${{ github.workspace }}
         continue-on-error: true
         run: |
-          # Ensure questions output is always set, even if script fails
-          # This trap catches any failure and sets a default empty output
-          trap "echo questions<<END_OF_QUESTIONS\n\nEND_OF_QUESTIONS >> $GITHUB_OUTPUT" ERR
+          # Set +e to prevent script from exiting on opencode failure
           set +e
 
           ISSUE_NUMBER="${{ steps.issue.outputs.issue-number }}"
@@ -192,12 +190,20 @@ jobs:
             --file /tmp/issue_body.txt \
             "Explore the GitHub Issue and identify open questions." > /tmp/openspec_explore_output.txt 2>&1
 
-          # Debug: Show the exit code and output
+          # Capture the exit code IMMEDIATELY after opencode runs
           OPENCODE_EXIT_CODE=$?
           echo "DEBUG: opencode exit code: $OPENCODE_EXIT_CODE"
-          echo "DEBUG: opencode output (first 20000 chars):"
-          head -c 20000 /tmp/openspec_explore_output.txt || true
-          echo ""
+
+          # Debug: Show the exit code file for verification
+          echo "DEBUG: Writing exit code to /tmp/opencode_exit_code.txt"
+          printf "opencode-exit-code=%s\n" "$OPENCODE_EXIT_CODE" > /tmp/opencode_exit_code.txt
+          cat /tmp/opencode_exit_code.txt
+
+          # Debug: Show the exit code file being passed to GITHUB_OUTPUT
+          echo "DEBUG: Appending to GITHUB_OUTPUT:"
+          cat /tmp/opencode_exit_code.txt >> $GITHUB_OUTPUT
+          echo "DEBUG: GITHUB_OUTPUT contents after append:"
+          cat $GITHUB_OUTPUT
 
           # Debug: Show the full opencode output if it's small enough
           OPENSPEC_OUTPUT_SIZE=$(wc -c < /tmp/openspec_explore_output.txt)
@@ -211,9 +217,6 @@ jobs:
           fi
           echo ""
 
-          # Save the exit code for later use
-          printf "opencode-exit-code=%s\n" "$OPENCODE_EXIT_CODE" >> $GITHUB_OUTPUT
-
           # Do NOT fail the step here - we want to continue to the fallback handling
           # The step will report success, but we track the failure in the output
 
@@ -222,25 +225,36 @@ jobs:
         continue-on-error: true
         shell: bash
         run: |
-          # Ensure questions output is always set, even if script fails
-          # This trap catches any failure and sets a default empty output
-          trap "echo questions<<END_OF_QUESTIONS\n\nEND_OF_QUESTIONS >> $GITHUB_OUTPUT" ERR
+          # IMPORTANT: Do NOT use trap here - it conflicts with other trap statements
+          # in this workflow and causes GITHUB_OUTPUT corruption.
+          # Instead, use explicit error handling with set +e and manual cleanup.
+
           QUESTIONS=""
-          OPENSPEC_EXIT_CODE="${{ steps.openspec-explore.outputs.opencode-exit-code }}"
-          echo "DEBUG: opencode exit code from previous step: $OPENSPEC_EXIT_CODE"
+
+          # Read the exit code from the file written by the previous step
+          # This is more reliable than using the step output directly
+          if [ -f /tmp/opencode_exit_code.txt ]; then
+            OPENSPEC_EXIT_CODE=$(grep "opencode-exit-code=" /tmp/opencode_exit_code.txt | cut -d= -f2)
+          else
+            # Fallback to step output if file doesn't exist
+            OPENSPEC_EXIT_CODE="${{ steps.openspec-explore.outputs.opencode-exit-code }}"
+          fi
+
+          echo "DEBUG: opencode exit code from previous step: '$OPENSPEC_EXIT_CODE'"
 
           # CRITICAL FIX: Check opencode exit code FIRST before attempting to parse output.
           # If opencode failed, we post an error message instead of fallback questions.
           # This ensures the actual error from opencode is visible to users.
-          if [ "$OPENSPEC_EXIT_CODE" != "0" ]; then
+          if [ -z "$OPENSPEC_EXIT_CODE" ] || [ "$OPENSPEC_EXIT_CODE" != "0" ]; then
             echo "DEBUG: opencode failed with exit code $OPENSPEC_EXIT_CODE, posting error message"
             # Read the opencode output to get the actual error message
-            ERROR_MSG="OpenSpec Explore failed with exit code $OPENSPEC_EXIT_CODE.\\n\\n"
+            # Build the error message using printf to handle newlines properly
+            ERROR_MSG="OpenSpec Explore failed with exit code $OPENSPEC_EXIT_CODE."
             if [ -f /tmp/openspec_explore_output.txt ]; then
               # Extract any error lines from the opencode output
               ERROR_LINES=$(grep -iE "(error|failed|exception|panic)" /tmp/openspec_explore_output.txt 2>/dev/null | head -20)
               if [ -n "$ERROR_LINES" ]; then
-                ERROR_MSG="${ERROR_MSG}Error details:\\n\\`\\`\\`\\n${ERROR_LINES}\\n\\`\\`\\`\\n\\n"
+                ERROR_MSG="${ERROR_MSG}"$'\n\n'"Error details:"$'\n'"```"$'\n'"${ERROR_LINES}"$'\n'"```"$'\n\n'
               fi
             fi
             ERROR_MSG="${ERROR_MSG}This may be due to the opencode agent attempting to interpret the issue body markdown as shell commands. The issue body contains markdown formatting (backticks, code blocks) that may be misinterpreted in the CI environment."
@@ -253,10 +267,10 @@ jobs:
             head -c 500 /tmp/openspec_explore_output.txt | od -c | head -30
 
             # Strip ANSI escape codes from opencode output (colored text)
-            # Use ANSI escape character (0x1b = ESC) directly in the pattern
             # Pattern matches ESC [ ... m or ESC [ ... letter
-            sed -i $'s/\x1b\\[[0-9;]*m//g' /tmp/openspec_explore_output.txt 2>/dev/null || true
-            sed -i $'s/\x1b\\[[0-9;]*[a-zA-Z]//g' /tmp/openspec_explore_output.txt 2>/dev/null || true
+            # Using sed with octal escape for ESC character (033 = 0x1b)
+            sed -i 's/\o033\[[0-9;]*m//g' /tmp/openspec_explore_output.txt 2>/dev/null || true
+            sed -i 's/\o033\[[0-9;]*[a-zA-Z]//g' /tmp/openspec_explore_output.txt 2>/dev/null || true
 
             # Debug: Show the file after ANSI stripping
             echo "DEBUG: File size after ANSI stripping: $(wc -c < /tmp/openspec_explore_output.txt) bytes"
@@ -368,22 +382,28 @@ jobs:
           QUESTIONS_ESCAPED=$(printf '%s' "$QUESTIONS" | sed 's/"/\\"/g; s/`/\\`/g; s/\${/\\${/g')
           echo "DEBUG: Extracted questions (first 500 chars): ${QUESTIONS_ESCAPED:0:500}"
 
-          # Use heredoc format for multi-line output - this is the GitHub Actions
-          # recommended approach for multi-line values and avoids parsing issues
-          # with special characters like [ ], ( ), and other markdown formatting.
-          # Use a unique delimiter to avoid conflicts with content.
+          # Use a simpler, more robust method to write multi-line output to GITHUB_OUTPUT
+          # The heredoc approach had issues with delimiter parsing; this explicit method
+          # is more reliable and easier to debug.
+          #
+          # IMPORTANT: Always write the output, even if QUESTIONS is empty.
+          # This ensures downstream steps don't fail with "output not set" errors.
           {
-            echo "questions<<END_OF_QUESTIONS"
+            echo "questions<<QUESTIONS_END"
             echo "$QUESTIONS_ESCAPED"
-            echo "END_OF_QUESTIONS"
+            echo "QUESTIONS_END"
           } >> $GITHUB_OUTPUT
+
+          # Verify the output was written correctly
+          echo "DEBUG: GITHUB_OUTPUT contents after writing questions:"
+          cat $GITHUB_OUTPUT
 
       - name: Post fallback comment if questions extraction failed
         # This step runs if the questions extraction produced empty results
         # but the exploration completed successfully. It ensures the user
         # is notified that the exploration finished but questions couldn't be extracted.
         if: steps.extract-questions.outputs.questions == '' && steps.openspec-explore.outputs.opencode-exit-code == '0'
-        uses: actions/github-script@v7
+        uses: actions/github-script@v8
         with:
           script: |
             const issueNumber = '${{ steps.issue.outputs.issue-number }}';
@@ -410,7 +430,7 @@ jobs:
       - name: Post open questions as issue comment
         # Always run this step - we want to post a comment whether opencode succeeded or failed
         if: steps.extract-questions.outputs.questions != ''
-        uses: actions/github-script@v7
+        uses: actions/github-script@v8
         with:
           script: |
             const issueNumber = '${{ steps.issue.outputs.issue-number }}';
@@ -463,9 +483,14 @@ jobs:
         id: check-proposals
         shell: bash
         run: |
-          # Ensure questions output is always set, even if script fails
-          # This trap catches any failure and sets a default empty output
-          trap "echo questions<<END_OF_QUESTIONS\n\nEND_OF_QUESTIONS >> $GITHUB_OUTPUT" ERR
+          # Read the exit code from the file written by the previous step
+          # This is more reliable than using the step output directly
+          if [ -f /tmp/opencode_exit_code.txt ]; then
+            OPENSPEC_EXIT_CODE=$(grep "opencode-exit-code=" /tmp/opencode_exit_code.txt | cut -d= -f2)
+          else
+            OPENSPEC_EXIT_CODE="${{ steps.openspec-explore.outputs.opencode-exit-code }}"
+          fi
+
           PROPOSAL_FILES=$(find openspec/changes -name "proposal.md" -type f 2>/dev/null | head -20)
           
           if [ -n "$PROPOSAL_FILES" ]; then
@@ -484,9 +509,6 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # Ensure questions output is always set, even if script fails
-          # This trap catches any failure and sets a default empty output
-          trap "echo questions<<END_OF_QUESTIONS\n\nEND_OF_QUESTIONS >> $GITHUB_OUTPUT" ERR
           ISSUE_NUMBER="${{ steps.issue.outputs.issue-number }}"
           
           echo "Updating GitHub Project status to 'Ready' for Issue #$ISSUE_NUMBER"
@@ -548,9 +570,6 @@ jobs:
 
       - name: Summary
         run: |
-          # Ensure questions output is always set, even if script fails
-          # This trap catches any failure and sets a default empty output
-          trap "echo questions<<END_OF_QUESTIONS\n\nEND_OF_QUESTIONS >> $GITHUB_OUTPUT" ERR
           echo "## Software Factory Explore Summary"
           echo ""
           echo "**Issue:** #${{ steps.issue.outputs.issue-number }}"
