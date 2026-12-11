@@ -168,6 +168,17 @@ jobs:
           # Debug: Check if opencode binary exists and its version
           which opencode
           opencode --version
+
+          # Debug: Show the opencode configuration being used
+          echo "DEBUG: opencode configuration file contents:"
+          cat ~/.config/opencode/opencode.json 2>/dev/null || echo "No opencode config found"
+          echo ""
+
+          # Debug: Show the issue body file being passed to opencode
+          echo "DEBUG: Issue body file size and first 200 chars:"
+          wc -c /tmp/issue_body.txt
+          head -c 200 /tmp/issue_body.txt
+          echo ""
           
           opencode run \
             --title "Software Factory Explore - Issue #$ISSUE_NUMBER" \
@@ -179,8 +190,20 @@ jobs:
           # Debug: Show the exit code and output
           OPENCODE_EXIT_CODE=$?
           echo "DEBUG: opencode exit code: $OPENCODE_EXIT_CODE"
-          echo "DEBUG: opencode output (first 2000 chars):"
-          head -c 2000 /tmp/openspec_explore_output.txt || true
+          echo "DEBUG: opencode output (first 20000 chars):"
+          head -c 20000 /tmp/openspec_explore_output.txt || true
+          echo ""
+
+          # Debug: Show the full opencode output if it's small enough
+          OPENSPEC_OUTPUT_SIZE=$(wc -c < /tmp/openspec_explore_output.txt)
+          echo "DEBUG: Full opencode output size: $OPENSPEC_OUTPUT_SIZE bytes"
+          if [ $OPENSPEC_OUTPUT_SIZE -lt 50000 ]; then
+            echo "DEBUG: Full opencode output:"
+            cat /tmp/openspec_explore_output.txt
+          else
+            echo "DEBUG: Output truncated (too large: $OPENSPEC_OUTPUT_SIZE bytes)"
+            tail -c 10000 /tmp/openspec_explore_output.txt
+          fi
           echo ""
           
           # Fail the step if opencode failed
