@@ -221,7 +221,17 @@ jobs:
           OPENSPEC_EXIT_CODE="${{ steps.openspec-explore.outputs.opencode-exit-code }}"
           echo "DEBUG: opencode exit code from previous step: $OPENSPEC_EXIT_CODE"
 
-          if [ -f /tmp/openspec_explore_output.txt ]; then
+          # CRITICAL FIX: Check opencode exit code FIRST before attempting to parse output.
+          # If opencode failed, generate fallback questions immediately.
+          # This prevents the fallback from being skipped when grep accidentally matches
+          # content in the failed opencode output (e.g., JavaScript code with shell commands).
+          if [ "$OPENSPEC_EXIT_CODE" != "0" ]; then
+            echo "DEBUG: opencode failed with exit code $OPENSPEC_EXIT_CODE, generating fallback questions"
+            # Generate fallback questions based on the issue title and body
+            FALLBACK_QUESTIONS="The automated exploration could not complete due to CI environment constraints. Please review the following:\n\n1. **Target version & compatibility definition**: Which exact upstream snapshot is the target — a release tag, a commit SHA, or moving main?\n2. **JNI layer design**: Which bridge technology should be used — classic JNI, Java 25 Foreign Function & Memory (Panama/FFM), or both?\n3. **Compatibility (drop-in) jar**: Does the compatibility layer need to support JPMS modules and Automatic-Module-Name?\n4. **SPI implementation**: How should the Rust SPI registry work — inventory, linkme, or a custom registry?\n5. **Test scope**: Are all 792+ Lucene core unit tests required, or only a subset?\n\nSee the issue for full context and detailed open questions."
+            QUESTIONS="$FALLBACK_QUESTIONS"
+            echo "DEBUG: Using fallback questions due to opencode failure"
+          elif [ -f /tmp/openspec_explore_output.txt ]; then
             # Debug: Show the file size and first 500 bytes
             echo "DEBUG: File size: $(wc -c < /tmp/openspec_explore_output.txt) bytes"
             echo "DEBUG: First 500 bytes of raw output:"
@@ -256,14 +266,6 @@ jobs:
             fi
           fi
 
-          # If opencode failed (exit code != 0), generate fallback questions from the issue body
-          if [ "$OPENSPEC_EXIT_CODE" != "0" ]; then
-            echo "DEBUG: opencode failed with exit code $OPENSPEC_EXIT_CODE, generating fallback questions"
-            # Generate fallback questions based on the issue title and body
-            FALLBACK_QUESTIONS="The automated exploration could not complete due to CI environment constraints. Please review the following:\n\n1. **Target version & compatibility definition**: Which exact upstream snapshot is the target — a release tag, a commit SHA, or moving main?\n2. **JNI layer design**: Which bridge technology should be used — classic JNI, Java 25 Foreign Function & Memory (Panama/FFM), or both?\n3. **Compatibility (drop-in) jar**: Does the compatibility layer need to support JPMS modules and Automatic-Module-Name?\n4. **SPI implementation**: How should the Rust SPI registry work — inventory, linkme, or a custom registry?\n5. **Test scope**: Are all 792+ Lucene core unit tests required, or only a subset?\n\nSee the issue for full context and detailed open questions."
-            QUESTIONS="$FALLBACK_QUESTIONS"
-          fi
-
           # DEBUG: Show the raw questions content with byte markers
           echo "DEBUG: Raw questions content (with byte markers):"
           if [ -n "$QUESTIONS" ]; then
@@ -277,7 +279,14 @@ jobs:
           # square brackets [ ] being interpreted as command syntax by GitHub Actions.
           # The format "name<<EOF" followed by content and "EOF" is the recommended
           # way to pass multi-line values to GITHUB_OUTPUT.
-          QUESTIONS_ESCAPED=$(printf '%s' "$QUESTIONS" | sed 's/"/\\"/g')
+          #
+          # CRITICAL ESCAPING: The questions content may contain markdown with backticks
+          # (e.g., `inventory`, `linkme`) and template literal interpolation sequences (${...}).
+          # These MUST be escaped because the questions are later interpolated into a
+          # JavaScript template literal in the "Post open questions as issue comment" step.
+          # Without this escaping, backticks break the template literal syntax and cause
+          # "SyntaxError: Invalid or unexpected token".
+          QUESTIONS_ESCAPED=$(printf '%s' "$QUESTIONS" | sed 's/"/\\"/g; s/`/\\`/g; s/\${/\\${/g')
           echo "DEBUG: Extracted questions (first 500 chars): ${QUESTIONS_ESCAPED:0:500}"
 
           # Use heredoc format for multi-line output - this is the GitHub Actions
@@ -332,11 +341,25 @@ jobs:
             console.log("DEBUG: Questions length:", questions.length);
             console.log("DEBUG: Questions preview:", questions.substring(0, 200));
             
+            // Debug: Check for problematic characters that could break template literals
+            console.log("DEBUG: Questions contains backtick:", questions.includes('`'));
+            console.log("DEBUG: Questions contains dollar-brace:", questions.includes('${'));
+            console.log("DEBUG: Questions contains backslash:", questions.includes('\\'));
+            
+            // CRITICAL: Escape any remaining backticks and template literal sequences
+            // that may have slipped through. This is a defense-in-depth measure.
+            const escapedQuestions = questions
+              .replace(/\\/g, '\\\\')
+              .replace(/`/g, '\\`')
+              .replace(/\$\{/g, '\\${');
+            
+            console.log("DEBUG: Escaped questions length:", escapedQuestions.length);
+            
             const body = `## OpenSpec Explore Results
 
             The Software Factory exploration has identified the following open questions:
 
-            ${questions}
+            ${escapedQuestions}
 
             Please review and provide clarification on these points so the development process can proceed.
 
