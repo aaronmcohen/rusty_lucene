@@ -135,6 +135,9 @@ jobs:
           OPENSPEC_PROJECT_ROOT: ${{ github.workspace }}
         continue-on-error: true
         run: |
+          # Ensure questions output is always set, even if script fails
+          # This trap catches any failure and sets a default empty output
+          trap "echo questions<<EOF\n\nEOF >> $GITHUB_OUTPUT" ERR
           set +e
 
           ISSUE_NUMBER="${{ steps.issue.outputs.issue-number }}"
@@ -215,8 +218,12 @@ jobs:
 
       - name: Extract open questions from explore output
         id: extract-questions
+        continue-on-error: true
         shell: bash
         run: |
+          # Ensure questions output is always set, even if script fails
+          # This trap catches any failure and sets a default empty output
+          trap "echo questions<<EOF\n\nEOF >> $GITHUB_OUTPUT" ERR
           QUESTIONS=""
           OPENSPEC_EXIT_CODE="${{ steps.openspec-explore.outputs.opencode-exit-code }}"
           echo "DEBUG: opencode exit code from previous step: $OPENSPEC_EXIT_CODE"
@@ -447,6 +454,9 @@ jobs:
         id: check-proposals
         shell: bash
         run: |
+          # Ensure questions output is always set, even if script fails
+          # This trap catches any failure and sets a default empty output
+          trap "echo questions<<EOF\n\nEOF >> $GITHUB_OUTPUT" ERR
           PROPOSAL_FILES=$(find openspec/changes -name "proposal.md" -type f 2>/dev/null | head -20)
           
           if [ -n "$PROPOSAL_FILES" ]; then
@@ -465,6 +475,9 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          # Ensure questions output is always set, even if script fails
+          # This trap catches any failure and sets a default empty output
+          trap "echo questions<<EOF\n\nEOF >> $GITHUB_OUTPUT" ERR
           ISSUE_NUMBER="${{ steps.issue.outputs.issue-number }}"
           
           echo "Updating GitHub Project status to 'Ready' for Issue #$ISSUE_NUMBER"
@@ -526,6 +539,9 @@ jobs:
 
       - name: Summary
         run: |
+          # Ensure questions output is always set, even if script fails
+          # This trap catches any failure and sets a default empty output
+          trap "echo questions<<EOF\n\nEOF >> $GITHUB_OUTPUT" ERR
           echo "## Software Factory Explore Summary"
           echo ""
           echo "**Issue:** #${{ steps.issue.outputs.issue-number }}"
