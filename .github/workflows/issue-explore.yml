@@ -248,21 +248,75 @@ jobs:
             echo "DEBUG: First 500 bytes after ANSI stripping:"
             head -c 500 /tmp/openspec_explore_output.txt | od -c | head -30
 
-            # Try multiple grep patterns to find open questions
-            # The opencode output may contain questions in various formats
-            QUESTIONS=$(grep -iE "(open questions|identify.*question|todo|clarify|risk|ambigu)" /tmp/openspec_explore_output.txt 2>/dev/null || true)
+            # CRITICAL FIX: Extract the actual numbered questions list from the opencode output.
+            # The opencode agent's summary text contains "open questions" but is NOT the
+            # questions list we need. We must find the "## Open questions" section and
+            # extract only the numbered list items (e.g., "1. **Question text**").
+            #
+            # Strategy:
+            # 1. Find the line number of "## Open questions" header
+            # 2. Extract everything after that header
+            # 3. Filter for numbered question lines (e.g., "1. **...**" or "1. **...**?")
+            # 4. Stop at the next "###" section header or end of file
 
-            # If the above didn't find anything, try a broader search
-            if [ -z "$QUESTIONS" ]; then
-              echo "DEBUG: Broad search for questions..."
-              QUESTIONS=$(grep -iE "(question|todo|clarify|risk|ambiguity|unknown)" /tmp/openspec_explore_output.txt 2>/dev/null || true)
-            fi
+            echo "DEBUG: Looking for '## Open questions' section header..."
+            OPEN_QUESTIONS_LINE=$(grep -n "## Open questions" /tmp/openspec_explore_output.txt 2>/dev/null | head -1 | cut -d: -f1)
+            echo "DEBUG: '## Open questions' found at line: ${OPEN_QUESTIONS_LINE:-NOT FOUND}"
 
-            # If still nothing, try to find any section that looks like a list of questions
-            if [ -z "$QUESTIONS" ]; then
-              echo "DEBUG: Trying to find question sections..."
-              # Look for lines that might contain questions (ending with ? or numbered lists)
-              QUESTIONS=$(grep -iE "^\s*[0-9]+\.|^\s*\*\*.*\?\s*$|^\s*-\s*.*\?\s*$" /tmp/openspec_explore_output.txt 2>/dev/null || true)
+            if [ -n "$OPEN_QUESTIONS_LINE" ]; then
+              # Extract content after the "## Open questions" header
+              echo "DEBUG: Extracting content after header..."
+              sed -n "$((OPEN_QUESTIONS_LINE + 1)),\$p" /tmp/openspec_explore_output.txt > /tmp/openspec_questions_section.txt
+              echo "DEBUG: Section file size: $(wc -c < /tmp/openspec_questions_section.txt) bytes"
+
+              # Find the next "###" section header (which marks the end of questions)
+              NEXT_SECTION_LINE=$(grep -n "^### " /tmp/openspec_questions_section.txt 2>/dev/null | head -1 | cut -d: -f1)
+              echo "DEBUG: Next section header at line: ${NEXT_SECTION_LINE:-NOT FOUND}"
+
+              if [ -n "$NEXT_SECTION_LINE" ] && [ "$NEXT_SECTION_LINE" -gt 1 ]; then
+                # Extract only up to (but not including) the next section
+                sed -n "1,$((NEXT_SECTION_LINE - 1))p" /tmp/openspec_questions_section.txt > /tmp/openspec_questions_extracted.txt
+                echo "DEBUG: Extracted up to section boundary: $(wc -c < /tmp/openspec_questions_extracted.txt) bytes"
+              else
+                # No next section found, use entire section
+                cp /tmp/openspec_questions_section.txt /tmp/openspec_questions_extracted.txt
+                echo "DEBUG: No next section found, using entire section"
+              fi
+
+              # Now extract numbered question lines:
+              # Pattern matches lines like:
+              #   "1. **Question text**"
+              #   "1. **Question text?**"
+              #   "10. **Question text with details**"
+              # We also include lines that are just question marks after a number
+              echo "DEBUG: Extracting numbered question lines..."
+              grep -E "^[[:space:]]*[0-9]+[.)][[:space:]]+\*\*.*\*\*$" /tmp/openspec_questions_extracted.txt > /tmp/openspec_questions_only.txt 2>/dev/null || true
+
+              # Also capture questions that end with a question mark (for broader coverage)
+              if [ ! -s /tmp/openspec_questions_only.txt ]; then
+                echo "DEBUG: No numbered questions found with strict pattern, trying broader search..."
+                grep -E "^[[:space:]]*[0-9]+[.)][[:space:]]+.*\?$" /tmp/openspec_questions_extracted.txt > /tmp/openspec_questions_only.txt 2>/dev/null || true
+              fi
+
+              QUESTIONS=$(cat /tmp/openspec_questions_only.txt 2>/dev/null || true)
+              echo "DEBUG: Extracted questions count: $(wc -l < /tmp/openspec_questions_only.txt 2>/dev/null || echo 0) lines"
+            else
+              echo "DEBUG: '## Open questions' header not found, falling back to grep patterns..."
+              # Fallback: Try the original grep patterns if header not found
+              QUESTIONS=$(grep -iE "(open questions|identify.*question|todo|clarify|risk|ambigu)" /tmp/openspec_explore_output.txt 2>/dev/null || true)
+
+              # If the above didn't find anything, try a broader search
+              if [ -z "$QUESTIONS" ]; then
+                echo "DEBUG: Broad search for questions..."
+                QUESTIONS=$(grep -iE "(question|todo|clarify|risk|ambiguity|unknown)" /tmp/openspec_explore_output.txt 2>/dev/null || true)
+              fi
+
+              # If still nothing, try to find any section that looks like a list of questions
+              if [ -z "$QUESTIONS" ]; then
+                echo "DEBUG: Trying to find question sections..."
+                # Look for lines that might contain questions (ending with ? or numbered lists)
+                QUESTIONS=$(grep -iE "^\s*[0-9]+\.|^\s*\*\*.*\?\s*$|^\s*-\s*.*\?\s*$" /tmp/openspec_explore_output.txt 2>/dev/null || true)
+              fi
             fi
           fi
 
@@ -272,6 +326,16 @@ jobs:
             echo "$QUESTIONS" | od -c | head -30
           else
             echo "(QUESTIONS IS EMPTY)"
+          fi
+
+          # ADDITIONAL DEBUG: Show the extracted questions file details
+          echo "DEBUG: Extracted questions file details:"
+          if [ -f /tmp/openspec_questions_only.txt ]; then
+            echo "  - /tmp/openspec_questions_only.txt size: $(wc -c < /tmp/openspec_questions_only.txt 2>/dev/null || echo 0) bytes"
+            echo "  - Line count: $(wc -l < /tmp/openspec_questions_only.txt 2>/dev/null || echo 0)"
+          fi
+          if [ -f /tmp/openspec_questions_extracted.txt ]; then
+            echo "  - /tmp/openspec_questions_extracted.txt size: $(wc -c < /tmp/openspec_questions_extracted.txt 2>/dev/null || echo 0) bytes"
           fi
 
           # Escape special characters for GitHub Actions output
@@ -334,7 +398,14 @@ jobs:
         with:
           script: |
             const issueNumber = '${{ steps.issue.outputs.issue-number }}';
-            const questions = '${{ steps.extract-questions.outputs.questions }}';
+            const questionsRaw = `${{ steps.extract-questions.outputs.questions }}`;
+            
+            // ADDITIONAL DEBUG: Log the raw questions output for troubleshooting
+            console.log("DEBUG: Raw questions output length:", questionsRaw.length);
+            console.log("DEBUG: Raw questions first 300 chars:", questionsRaw.substring(0, 300));
+            console.log("DEBUG: Raw questions last 200 chars:", questionsRaw.slice(-200));
+            
+            const questions = questionsRaw;
             
             // Debug: Log the questions being posted
             console.log("DEBUG: Issue number:", issueNumber);
