@@ -5,3 +5,4 @@
 [submodule ".opencode/plugins/opencode-v2-lsp-support"]
 	path = .opencode/plugins/opencode-v2-lsp-support
 	url = https://github.com/christensenjairus/opencode-v2-lsp-support
+	branch = main
