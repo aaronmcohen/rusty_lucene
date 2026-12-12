@@ -446,6 +446,18 @@ jobs:
             OPEN_QUESTIONS_LINE=$(grep -n "## Open questions" /tmp/openspec_action_output.txt 2>/dev/null | head -1 | cut -d: -f1)
             echo "DEBUG: '## Open questions' found at line: ${OPEN_QUESTIONS_LINE:-NOT FOUND}"
 
+            # ADDITIONAL DEBUG: Show the actual content around where we expect the questions section
+            # This helps diagnose if the opencode output format has changed
+            if [ -n "$OPEN_QUESTIONS_LINE" ]; then
+              echo "DEBUG: Content around expected questions section (10 lines before and after):"
+              sed -n "$((OPEN_QUESTIONS_LINE - 10)),$((OPEN_QUESTIONS_LINE + 20))p" /tmp/openspec_action_output.txt 2>/dev/null | head -40
+            else
+              echo "DEBUG: '## Open questions' not found. Showing first 50 lines of opencode output for diagnosis:"
+              head -50 /tmp/openspec_action_output.txt 2>/dev/null
+              echo "DEBUG: Showing last 50 lines of opencode output for diagnosis:"
+              tail -50 /tmp/openspec_action_output.txt 2>/dev/null
+            fi
+
             if [ -n "$OPEN_QUESTIONS_LINE" ]; then
               # Extract content after the "## Open questions" header
               echo "DEBUG: Extracting content after header..."
@@ -470,15 +482,23 @@ jobs:
 
               # Now extract numbered question lines:
               # Pattern matches lines like:
-              #   "1. **Question text**"
-              #   "1. **Question text?**"
-              #   "10. **Question text with details**"
-              #   "1. **Question text?** and more text"
-              # The key fix: remove the trailing $ anchor so lines ending with ? or other
-              # text after the closing ** are also matched.
+              #   "1. **Question text**" (bold formatted - legacy format)
+              #   "1. One frozen identifier table..." (plain numbered list - current opencode format)
+              #   "10. Question text with details" (plain numbered list with multi-digit number)
+              # The key fix: handle BOTH formats - with and without bold markers.
               echo "DEBUG: Extracting numbered question lines..."
               echo "DEBUG: About to run grep for numbered questions..."
+
+              # First, try the legacy bold-formatted pattern (for backwards compatibility)
               grep -E "^[[:space:]]*[0-9]+[.)][[:space:]]+\*\*.*\*\*" /tmp/openspec_questions_extracted.txt > /tmp/openspec_questions_only.txt 2>/dev/null || true
+
+              # If no results from bold pattern, try the plain numbered list pattern
+              # This matches: "1. Question text", "10. Question text with details", etc.
+              if [ ! -s /tmp/openspec_questions_only.txt ]; then
+                echo "DEBUG: No bold-formatted questions found, trying plain numbered list pattern..."
+                grep -E "^[[:space:]]*[0-9]+[.)][[:space:]]+[^[:space:]].*" /tmp/openspec_questions_extracted.txt > /tmp/openspec_questions_only.txt 2>/dev/null || true
+              fi
+
               echo "DEBUG: Grep completed, checking result..."
               if [ -f /tmp/openspec_questions_only.txt ]; then
                 echo "DEBUG: Questions file exists, size: $(wc -c < /tmp/openspec_questions_only.txt) bytes"
@@ -491,7 +511,8 @@ jobs:
               # Also capture questions that end with a question mark (for broader coverage)
               if [ ! -s /tmp/openspec_questions_only.txt ]; then
                 echo "DEBUG: No numbered questions found with strict pattern, trying broader search..."
-                grep -E "^[[:space:]]*[0-9]+[.)][[:space:]]+.*\*\*.*" /tmp/openspec_questions_extracted.txt > /tmp/openspec_questions_only.txt 2>/dev/null || true
+                # Try matching any line that starts with a number followed by a period/dot
+                grep -E "^[[:space:]]*[0-9]+[.)][[:space:]]+.*" /tmp/openspec_questions_extracted.txt > /tmp/openspec_questions_only.txt 2>/dev/null || true
                 echo "DEBUG: Fallback grep completed, checking result..."
                 if [ -f /tmp/openspec_questions_only.txt ]; then
                   echo "DEBUG: Fallback questions file size: $(wc -c < /tmp/openspec_questions_only.txt) bytes"
@@ -508,11 +529,13 @@ jobs:
             else
               echo "DEBUG: '## Open questions' header not found, falling back to grep patterns..."
               # Fallback: Try the original grep patterns if header not found
-              QUESTIONS=$(grep -iE "(open questions|identify.*question|todo|clarify|risk|ambigu)" /tmp/openspec_action_output.txt 2>/dev/null || true)
+              # First, try to find numbered list items (the current opencode output format)
+              QUESTIONS=$(grep -E "^[[:space:]]*[0-9]+[.)][[:space:]]+[^[:space:]].*" /tmp/openspec_action_output.txt 2>/dev/null || true)
 
-              # If the above didn't find anything, try a broader search
+              # If the above didn't find anything, try a broader search for question-related content
               if [ -z "$QUESTIONS" ]; then
                 echo "DEBUG: Broad search for questions..."
+                # Look for lines that might contain questions (ending with ? or numbered lists)
                 QUESTIONS=$(grep -iE "(question|todo|clarify|risk|ambiguity|unknown)" /tmp/openspec_action_output.txt 2>/dev/null || true)
               fi
 
@@ -520,6 +543,7 @@ jobs:
               if [ -z "$QUESTIONS" ]; then
                 echo "DEBUG: Trying to find question sections..."
                 # Look for lines that might contain questions (ending with ? or numbered lists)
+                # Include both numbered lists and bullet points
                 QUESTIONS=$(grep -iE "^\s*[0-9]+\.|^\s*\*\*.*\?\s*$|^\s*-\s*.*\?\s*$" /tmp/openspec_action_output.txt 2>/dev/null || true)
               fi
             fi
