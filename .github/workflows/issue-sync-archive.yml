@@ -36,6 +36,12 @@ jobs:
           persist-credentials: true
           submodules: recursive
 
+      - name: Initialize submodules
+        run: |
+          git config --get "submodule..opencode/plugins/opencode-v2-lsp-support.path" || git config submodule.".opencode/plugins/opencode-v2-lsp-support".path ".opencode/plugins/opencode-v2-lsp-support"
+          git submodule sync --recursive
+          git submodule update --init --recursive
+
       - name: Validate inference configuration
         run: |
           if [ -z "$INFERENCE_BASEURL" ]; then
