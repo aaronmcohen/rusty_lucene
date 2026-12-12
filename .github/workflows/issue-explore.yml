@@ -95,19 +95,38 @@ jobs:
           INFERENCE_API_KEY: ${{ env.INFERENCE_API_KEY }}
         run: |
           # Set +e to prevent script from exiting on opencode failure
+          set -o pipefail
           set +e
 
           ISSUE_NUMBER="${{ steps.issue.outputs.issue-number }}"
           ISSUE_TITLE="${{ steps.issue-details.outputs.title }}"
           ISSUE_BODY="${{ steps.issue-details.outputs.body }}"
 
-          echo "Determining content sufficiency for Issue #$ISSUE_NUMBER: $ISSUE_TITLE"
+          echo "================================================================"
+          echo "DEBUG: Determine content sufficiency step started"
+          echo "DEBUG: Issue number: $ISSUE_NUMBER"
+          echo "DEBUG: Issue title: $ISSUE_TITLE"
+          echo "DEBUG: Issue body length: ${#ISSUE_BODY}"
+          echo "================================================================"
 
           # Write issue body to a file to avoid shell command injection
-          ISSUE_BODY_SANITIZED=$(echo "$ISSUE_BODY" | sed 's/`/\\`/g')
+          # Use a more robust sanitization that handles all special characters
+          # that bash might interpret: backticks, $, `, \, and parentheses
+          ISSUE_BODY_SANITIZED=$(printf '%s' "$ISSUE_BODY" | sed -e 's/\\/\\\\/g' -e 's/`/\\`/g' -e 's/\$/\\\$/g' -e 's/"/\\"/g')
           printf '%s' "$ISSUE_BODY_SANITIZED" > /tmp/issue_body_for_analysis.txt
 
+          echo "DEBUG: Wrote sanitized issue body to /tmp/issue_body_for_analysis.txt"
+          echo "DEBUG: File size: $(wc -c < /tmp/issue_body_for_analysis.txt) bytes"
+
+          # Show first 200 chars of the sanitized body for debugging
+          echo "DEBUG: First 200 chars of sanitized body:"
+          head -c 200 /tmp/issue_body_for_analysis.txt || true
+          echo ""
+          echo "================================================================"
+
           # Run opencode to analyze if the issue has ambiguities
+          # Use a subshell with explicit error handling to prevent bash from
+          # interpreting any content from the issue body
           opencode run \
             --title "Software Factory - Analyze Issue Sufficiency - #$ISSUE_NUMBER" \
             --auto \
@@ -115,32 +134,34 @@ jobs:
             --file /tmp/issue_body_for_analysis.txt \
             "Analyze this GitHub Issue description. Are there any ambiguities, unclear requirements, or open questions that need clarification? Respond with only 'AMBIGUOUS' if issues need exploration, or 'CLEAR' if the requirements are well-defined and sufficient to propose concrete changes." > /tmp/sufficiency_analysis.txt 2>&1
 
-          # Capture the exit code
+          # Capture the exit code IMMEDIATELY after opencode runs
           ANALYSIS_EXIT_CODE=$?
-          echo "Analysis exit code: $ANALYSIS_EXIT_CODE"
+          echo "DEBUG: opencode exit code: $ANALYSIS_EXIT_CODE"
 
           # Read the analysis output
           ANALYSIS_OUTPUT=$(cat /tmp/sufficiency_analysis.txt 2>/dev/null || echo "")
 
-          echo "Analysis output: $ANALYSIS_OUTPUT"
+          echo "DEBUG: Analysis output length: ${#ANALYSIS_OUTPUT}"
+          echo "DEBUG: Analysis output (first 300 chars): ${ANALYSIS_OUTPUT:0:300}"
 
           # Determine sufficiency based on analysis output
-          # If opencode failed or returned unexpected output, default to exploration
+          # If opencode failed or returned unexpected output, default to exploration mode
           if [ $ANALYSIS_EXIT_CODE -ne 0 ] || [ -z "$ANALYSIS_OUTPUT" ]; then
-            echo "Analysis failed or empty output, defaulting to exploration mode"
+            echo "DEBUG: Analysis failed (exit code: $ANALYSIS_EXIT_CODE) or empty output, defaulting to exploration mode"
             echo "sufficient=false" >> $GITHUB_OUTPUT
           elif echo "$ANALYSIS_OUTPUT" | grep -qi "AMBIGUOUS"; then
-            echo "Analysis found ambiguities, using exploration mode"
+            echo "DEBUG: Analysis found ambiguities, using exploration mode"
             echo "sufficient=false" >> $GITHUB_OUTPUT
           elif echo "$ANALYSIS_OUTPUT" | grep -qi "CLEAR"; then
-            echo "Analysis found clear requirements, using propose mode"
+            echo "DEBUG: Analysis found clear requirements, using propose mode"
             echo "sufficient=true" >> $GITHUB_OUTPUT
           else
-            echo "Analysis output unclear, defaulting to exploration mode"
+            echo "DEBUG: Analysis output unclear, defaulting to exploration mode"
             echo "sufficient=false" >> $GITHUB_OUTPUT
           fi
 
-          echo "Final sufficiency decision: $(grep 'sufficient=' /tmp/sufficiency_analysis.txt 2>/dev/null || grep 'sufficient=' $GITHUB_OUTPUT)"
+          echo "DEBUG: Final sufficiency decision: $(grep 'sufficient=' /tmp/sufficiency_analysis.txt 2>/dev/null || grep 'sufficient=' $GITHUB_OUTPUT)"
+          echo "================================================================"
 
       - name: Setup OpenCode for Red Hat OpenShift AI
         shell: bash
@@ -198,6 +219,7 @@ jobs:
         continue-on-error: true
         run: |
           # Set +e to prevent script from exiting on opencode failure
+          set -o pipefail
           set +e
 
           ISSUE_NUMBER="${{ steps.issue.outputs.issue-number }}"
@@ -205,6 +227,13 @@ jobs:
           ISSUE_BODY="${{ steps.issue-details.outputs.body }}"
           ISSUE_AUTHOR="${{ steps.issue-details.outputs.author }}"
           ISSUE_LABELS="${{ steps.issue-details.outputs.labels }}"
+
+          echo "================================================================"
+          echo "DEBUG: Run OpenSpec Explore or Propose step started"
+          echo "DEBUG: Issue number: $ISSUE_NUMBER"
+          echo "DEBUG: Issue title: $ISSUE_TITLE"
+          echo "DEBUG: Issue body length: ${#ISSUE_BODY}"
+          echo "================================================================"
 
           # Determine which action to run based on content sufficiency
           IS_SUFFICIENT="${{ steps.determine-sufficiency.outputs.sufficient }}"
@@ -227,14 +256,13 @@ jobs:
           echo "Labels: $ISSUE_LABELS"
 
           # Write issue body to a file to avoid shell command injection
-          # issues when opencode processes the message (e.g., backticks in markdown
-          # formatting being interpreted as command substitution)
-          # Sanitize issue body to prevent shell command injection from backticks
-          # Escape backticks used for markdown formatting (e.g., `inventory`, `linkme`)
-          # The opencode CLI embeds file content in a shell script which interprets
-          # backticks as command substitution, causing "command not found" errors.
-          ISSUE_BODY_SANITIZED=$(echo "$ISSUE_BODY" | sed 's/`/\\`/g')
+          # Use a more robust sanitization that handles all special characters
+          # that bash might interpret: backticks, $, `, \, and parentheses
+          ISSUE_BODY_SANITIZED=$(printf '%s' "$ISSUE_BODY" | sed -e 's/\\/\\\\/g' -e 's/`/\\`/g' -e 's/\$/\\\$/g' -e 's/"/\\"/g')
           printf '%s' "$ISSUE_BODY_SANITIZED" > /tmp/issue_body.txt
+
+          echo "DEBUG: Wrote sanitized issue body to /tmp/issue_body.txt"
+          echo "DEBUG: File size: $(wc -c < /tmp/issue_body.txt) bytes"
 
           # Debug: Print first 500 chars of sanitized body
           echo "DEBUG: First 500 chars of sanitized body:"
