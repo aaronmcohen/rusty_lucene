@@ -81,6 +81,61 @@ jobs:
             core.setOutput('url', issue.data.html_url);
             core.setOutput('assignee', issue.data.assignee?.login || '');
 
+      - name: Determine content sufficiency
+        id: determine-sufficiency
+        shell: bash
+        env:
+          INFERENCE_BASEURL: ${{ env.INFERENCE_BASEURL }}
+          INFERENCE_API_KEY: ${{ env.INFERENCE_API_KEY }}
+        run: |
+          # Set +e to prevent script from exiting on opencode failure
+          set +e
+
+          ISSUE_NUMBER="${{ steps.issue.outputs.issue-number }}"
+          ISSUE_TITLE="${{ steps.issue-details.outputs.title }}"
+          ISSUE_BODY="${{ steps.issue-details.outputs.body }}"
+
+          echo "Determining content sufficiency for Issue #$ISSUE_NUMBER: $ISSUE_TITLE"
+
+          # Write issue body to a file to avoid shell command injection
+          ISSUE_BODY_SANITIZED=$(echo "$ISSUE_BODY" | sed 's/`/\\`/g')
+          printf '%s' "$ISSUE_BODY_SANITIZED" > /tmp/issue_body_for_analysis.txt
+
+          # Run opencode to analyze if the issue has ambiguities
+          opencode run \
+            --title "Software Factory - Analyze Issue Sufficiency - #$ISSUE_NUMBER" \
+            --auto \
+            --standalone \
+            --file /tmp/issue_body_for_analysis.txt \
+            "Analyze this GitHub Issue description. Are there any ambiguities, unclear requirements, or open questions that need clarification? Respond with only 'AMBIGUOUS' if issues need exploration, or 'CLEAR' if the requirements are well-defined and sufficient to propose concrete changes." > /tmp/sufficiency_analysis.txt 2>&1
+
+          # Capture the exit code
+          ANALYSIS_EXIT_CODE=$?
+          echo "Analysis exit code: $ANALYSIS_EXIT_CODE"
+
+          # Read the analysis output
+          ANALYSIS_OUTPUT=$(cat /tmp/sufficiency_analysis.txt 2>/dev/null || echo "")
+
+          echo "Analysis output: $ANALYSIS_OUTPUT"
+
+          # Determine sufficiency based on analysis output
+          # If opencode failed or returned unexpected output, default to exploration
+          if [ $ANALYSIS_EXIT_CODE -ne 0 ] || [ -z "$ANALYSIS_OUTPUT" ]; then
+            echo "Analysis failed or empty output, defaulting to exploration mode"
+            echo "sufficient=false" >> $GITHUB_OUTPUT
+          elif echo "$ANALYSIS_OUTPUT" | grep -qi "AMBIGUOUS"; then
+            echo "Analysis found ambiguities, using exploration mode"
+            echo "sufficient=false" >> $GITHUB_OUTPUT
+          elif echo "$ANALYSIS_OUTPUT" | grep -qi "CLEAR"; then
+            echo "Analysis found clear requirements, using propose mode"
+            echo "sufficient=true" >> $GITHUB_OUTPUT
+          else
+            echo "Analysis output unclear, defaulting to exploration mode"
+            echo "sufficient=false" >> $GITHUB_OUTPUT
+          fi
+
+          echo "Final sufficiency decision: $(grep 'sufficient=' /tmp/sufficiency_analysis.txt 2>/dev/null || grep 'sufficient=' $GITHUB_OUTPUT)"
+
       - name: Setup OpenCode for Red Hat OpenShift AI
         shell: bash
         env:
@@ -129,8 +184,8 @@ jobs:
           echo "Git status:"
           git status --short
 
-      - name: Run OpenSpec Explore
-        id: openspec-explore
+      - name: Run OpenSpec Explore or Propose
+        id: openspec-action
         shell: bash
         env:
           OPENSPEC_PROJECT_ROOT: ${{ github.workspace }}
@@ -145,7 +200,23 @@ jobs:
           ISSUE_AUTHOR="${{ steps.issue-details.outputs.author }}"
           ISSUE_LABELS="${{ steps.issue-details.outputs.labels }}"
 
-          echo "Running OpenSpec Explore on Issue #$ISSUE_NUMBER: $ISSUE_TITLE"
+          # Determine which action to run based on content sufficiency
+          IS_SUFFICIENT="${{ steps.determine-sufficiency.outputs.sufficient }}"
+          
+          if [ "$IS_SUFFICIENT" = "true" ]; then
+            echo "Running OpenSpec Propose on Issue #$ISSUE_NUMBER (content is sufficient)"
+            ACTION_MODE="propose"
+            PROMPT="Propose a new OpenSpec change for this GitHub Issue. Create a complete proposal with design, specs, and tasks ready for implementation."
+            TITLE="Software Factory Propose - Issue #$ISSUE_NUMBER"
+          else
+            echo "Running OpenSpec Explore on Issue #$ISSUE_NUMBER (content is not sufficient)"
+            ACTION_MODE="explore"
+            PROMPT="Explore the GitHub Issue and identify open questions."
+            TITLE="Software Factory Explore - Issue #$ISSUE_NUMBER"
+          fi
+
+          echo "Action mode: $ACTION_MODE"
+          echo "Title: $TITLE"
           echo "Author: @$ISSUE_AUTHOR"
           echo "Labels: $ISSUE_LABELS"
 
@@ -184,11 +255,11 @@ jobs:
           echo ""
 
           opencode run \
-            --title "Software Factory Explore - Issue #$ISSUE_NUMBER" \
+            --title "$TITLE" \
             --auto \
             --standalone \
             --file /tmp/issue_body.txt \
-            "Explore the GitHub Issue and identify open questions." > /tmp/openspec_explore_output.txt 2>&1
+            "$PROMPT" > /tmp/openspec_action_output.txt 2>&1
 
           # Capture the exit code IMMEDIATELY after opencode runs
           OPENCODE_EXIT_CODE=$?
@@ -206,14 +277,14 @@ jobs:
           cat $GITHUB_OUTPUT
 
           # Debug: Show the full opencode output if it's small enough
-          OPENSPEC_OUTPUT_SIZE=$(wc -c < /tmp/openspec_explore_output.txt)
+          OPENSPEC_OUTPUT_SIZE=$(wc -c < /tmp/openspec_action_output.txt)
           echo "DEBUG: Full opencode output size: $OPENSPEC_OUTPUT_SIZE bytes"
           if [ $OPENSPEC_OUTPUT_SIZE -lt 50000 ]; then
             echo "DEBUG: Full opencode output:"
-            cat /tmp/openspec_explore_output.txt
+            cat /tmp/openspec_action_output.txt
           else
             echo "DEBUG: Output truncated (too large: $OPENSPEC_OUTPUT_SIZE bytes)"
-            tail -c 10000 /tmp/openspec_explore_output.txt
+            tail -c 10000 /tmp/openspec_action_output.txt
           fi
           echo ""
 
@@ -238,7 +309,7 @@ jobs:
             OPENSPEC_EXIT_CODE=$(grep "opencode-exit-code=" /tmp/opencode_exit_code.txt | cut -d= -f2)
           else
             # Fallback to step output if file doesn't exist
-            OPENSPEC_EXIT_CODE="${{ steps.openspec-explore.outputs.opencode-exit-code }}"
+            OPENSPEC_EXIT_CODE="${{ steps.openspec-action.outputs.opencode-exit-code }}"
           fi
 
           echo "DEBUG: opencode exit code from previous step: '$OPENSPEC_EXIT_CODE'"
@@ -251,9 +322,9 @@ jobs:
             # Read the opencode output to get the actual error message
             # Build the error message using printf to handle newlines properly
             ERROR_MSG="OpenSpec Explore failed with exit code $OPENSPEC_EXIT_CODE."
-            if [ -f /tmp/openspec_explore_output.txt ]; then
+            if [ -f /tmp/openspec_action_output.txt ]; then
               # Extract any error lines from the opencode output
-              ERROR_LINES=$(grep -iE "(error|failed|exception|panic)" /tmp/openspec_explore_output.txt 2>/dev/null | head -20)
+              ERROR_LINES=$(grep -iE "(error|failed|exception|panic)" /tmp/openspec_action_output.txt 2>/dev/null | head -20)
               if [ -n "$ERROR_LINES" ]; then
                 ERROR_MSG="${ERROR_MSG}"$'\n\n'"Error details:"$'\n'"```"$'\n'"${ERROR_LINES}"$'\n'"```"$'\n\n'
               fi
@@ -261,22 +332,22 @@ jobs:
             ERROR_MSG="${ERROR_MSG}This may be due to the opencode agent attempting to interpret the issue body markdown as shell commands. The issue body contains markdown formatting (backticks, code blocks) that may be misinterpreted in the CI environment."
             QUESTIONS="$ERROR_MSG"
             echo "DEBUG: Using error message due to opencode failure"
-          elif [ -f /tmp/openspec_explore_output.txt ]; then
+          elif [ -f /tmp/openspec_action_output.txt ]; then
             # Debug: Show the file size and first 500 bytes
-            echo "DEBUG: File size: $(wc -c < /tmp/openspec_explore_output.txt) bytes"
+            echo "DEBUG: File size: $(wc -c < /tmp/openspec_action_output.txt) bytes"
             echo "DEBUG: First 500 bytes of raw output:"
-            head -c 500 /tmp/openspec_explore_output.txt | od -c | head -30
+            head -c 500 /tmp/openspec_action_output.txt | od -c | head -30
 
             # Strip ANSI escape codes from opencode output (colored text)
             # Pattern matches ESC [ ... m or ESC [ ... letter
             # Using sed with octal escape for ESC character (033 = 0x1b)
-            sed -i 's/\o033\[[0-9;]*m//g' /tmp/openspec_explore_output.txt 2>/dev/null || true
-            sed -i 's/\o033\[[0-9;]*[a-zA-Z]//g' /tmp/openspec_explore_output.txt 2>/dev/null || true
+            sed -i 's/\o033\[[0-9;]*m//g' /tmp/openspec_action_output.txt 2>/dev/null || true
+            sed -i 's/\o033\[[0-9;]*[a-zA-Z]//g' /tmp/openspec_action_output.txt 2>/dev/null || true
 
             # Debug: Show the file after ANSI stripping
-            echo "DEBUG: File size after ANSI stripping: $(wc -c < /tmp/openspec_explore_output.txt) bytes"
+            echo "DEBUG: File size after ANSI stripping: $(wc -c < /tmp/openspec_action_output.txt) bytes"
             echo "DEBUG: First 500 bytes after ANSI stripping:"
-            head -c 500 /tmp/openspec_explore_output.txt | od -c | head -30
+            head -c 500 /tmp/openspec_action_output.txt | od -c | head -30
 
             # CRITICAL FIX: Extract the actual numbered questions list from the opencode output.
             # The opencode agent's summary text contains "open questions" but is NOT the
@@ -290,13 +361,13 @@ jobs:
             # 4. Stop at the next "###" section header or end of file
 
             echo "DEBUG: Looking for '## Open questions' section header..."
-            OPEN_QUESTIONS_LINE=$(grep -n "## Open questions" /tmp/openspec_explore_output.txt 2>/dev/null | head -1 | cut -d: -f1)
+            OPEN_QUESTIONS_LINE=$(grep -n "## Open questions" /tmp/openspec_action_output.txt 2>/dev/null | head -1 | cut -d: -f1)
             echo "DEBUG: '## Open questions' found at line: ${OPEN_QUESTIONS_LINE:-NOT FOUND}"
 
             if [ -n "$OPEN_QUESTIONS_LINE" ]; then
               # Extract content after the "## Open questions" header
               echo "DEBUG: Extracting content after header..."
-              sed -n "$((OPEN_QUESTIONS_LINE + 1)),\$p" /tmp/openspec_explore_output.txt > /tmp/openspec_questions_section.txt 2>/dev/null || true
+              sed -n "$((OPEN_QUESTIONS_LINE + 1)),\$p" /tmp/openspec_action_output.txt > /tmp/openspec_questions_section.txt 2>/dev/null || true
               echo "DEBUG: Section file size: $(wc -c < /tmp/openspec_questions_section.txt) bytes"
 
               # Find the next "###" section header (which marks the end of questions)
@@ -345,19 +416,19 @@ jobs:
             else
               echo "DEBUG: '## Open questions' header not found, falling back to grep patterns..."
               # Fallback: Try the original grep patterns if header not found
-              QUESTIONS=$(grep -iE "(open questions|identify.*question|todo|clarify|risk|ambigu)" /tmp/openspec_explore_output.txt 2>/dev/null || true)
+              QUESTIONS=$(grep -iE "(open questions|identify.*question|todo|clarify|risk|ambigu)" /tmp/openspec_action_output.txt 2>/dev/null || true)
 
               # If the above didn't find anything, try a broader search
               if [ -z "$QUESTIONS" ]; then
                 echo "DEBUG: Broad search for questions..."
-                QUESTIONS=$(grep -iE "(question|todo|clarify|risk|ambiguity|unknown)" /tmp/openspec_explore_output.txt 2>/dev/null || true)
+                QUESTIONS=$(grep -iE "(question|todo|clarify|risk|ambiguity|unknown)" /tmp/openspec_action_output.txt 2>/dev/null || true)
               fi
 
               # If still nothing, try to find any section that looks like a list of questions
               if [ -z "$QUESTIONS" ]; then
                 echo "DEBUG: Trying to find question sections..."
                 # Look for lines that might contain questions (ending with ? or numbered lists)
-                QUESTIONS=$(grep -iE "^\s*[0-9]+\.|^\s*\*\*.*\?\s*$|^\s*-\s*.*\?\s*$" /tmp/openspec_explore_output.txt 2>/dev/null || true)
+                QUESTIONS=$(grep -iE "^\s*[0-9]+\.|^\s*\*\*.*\?\s*$|^\s*-\s*.*\?\s*$" /tmp/openspec_action_output.txt 2>/dev/null || true)
               fi
             fi
           fi
@@ -415,7 +486,7 @@ jobs:
         # This step runs if the questions extraction produced empty results
         # but the exploration completed successfully. It ensures the user
         # is notified that the exploration finished but questions couldn't be extracted.
-        if: steps.extract-questions.outputs.questions == '' && steps.openspec-explore.outputs.opencode-exit-code == '0'
+        if: steps.extract-questions.outputs.questions == '' && steps.openspec-action.outputs.opencode-exit-code == '0'
         uses: actions/github-script@v8
         with:
           script: |
@@ -501,7 +572,7 @@ jobs:
           if [ -f /tmp/opencode_exit_code.txt ]; then
             OPENSPEC_EXIT_CODE=$(grep "opencode-exit-code=" /tmp/opencode_exit_code.txt | cut -d= -f2)
           else
-            OPENSPEC_EXIT_CODE="${{ steps.openspec-explore.outputs.opencode-exit-code }}"
+            OPENSPEC_EXIT_CODE="${{ steps.openspec-action.outputs.opencode-exit-code }}"
           fi
 
           PROPOSAL_FILES=$(find openspec/changes -name "proposal.md" -type f 2>/dev/null | head -20)
@@ -591,8 +662,8 @@ jobs:
           echo ""
           echo "### Explore Results"
           echo "- Generated proposal files: $\{{ steps.check-proposals.outputs.has-proposals }}"
-          echo "- opencode exit code: ${{ steps.openspec-explore.outputs.opencode-exit-code }}"
-          if [ "${{ steps.openspec-explore.outputs.opencode-exit-code }}" = "0" ]; then
+          echo "- opencode exit code: ${{ steps.openspec-action.outputs.opencode-exit-code }}"
+          if [ "${{ steps.openspec-action.outputs.opencode-exit-code }}" = "0" ]; then
             echo "- Status: Exploration completed successfully"
           else
             echo "- Status: Exploration had issues (see above for fallback questions)"
