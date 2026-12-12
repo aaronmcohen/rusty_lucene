@@ -106,6 +106,58 @@ jobs:
             fs.writeFileSync('/tmp/issue_body.txt', issue.data.body || '');
             console.log('Wrote issue body to /tmp/issue_body.txt');
 
+      # OpenCode must be installed BEFORE "Determine content sufficiency" because
+      # that step calls `opencode run` to analyze the issue. Previously, OpenCode
+      # installation was after this step, which would cause a "command not found"
+      # error once the bash interpolation issue was fixed.
+      - name: Setup OpenCode for Red Hat OpenShift AI
+        shell: bash
+        env:
+          INFERENCE_BASEURL: ${{ env.INFERENCE_BASEURL }}
+          INFERENCE_API_KEY: ${{ env.INFERENCE_API_KEY }}
+        run: |
+          mkdir -p ~/.config/opencode
+          cat > ~/.config/opencode/opencode.json << 'EOJSON'
+          {
+            "$schema": "https://opencode.ai/config.json",
+            "providers": {
+              "openshift": {
+                "package": "@opencode/ai/providers/openai-compatible",
+                "settings": {
+                  "baseURL": "${INFERENCE_BASEURL}",
+                  "apiKey": "${INFERENCE_API_KEY}"
+                }
+              }
+            },
+            "model": "openshift/granite-4-2-30b"
+          }
+          EOJSON
+          echo "OpenCode configured for Red Hat OpenShift AI"
+
+      - name: Install opencode CLI
+        shell: bash
+        run: |
+          if ! command -v opencode &> /dev/null; then
+            echo "Installing opencode CLI via npm..."
+            npm install -g @opencode/cli
+          else
+            echo "opencode CLI already installed: $(opencode --version)"
+          fi
+          echo "OpenCode CLI version: $(opencode --version)"
+
+      - name: Configure git for OpenCode server
+        shell: bash
+        run: |
+          # Configure git user identity for opencode server git operations
+          # (session commits, repository state management, etc.)
+          git config useremail "openhack-agent@users.noreply.github.com"
+          git config user.name "speckit-agent"
+          git config init.defaultBranch main
+          echo "Git configuration (local):"
+          git config --local --list
+          echo "Git status:"
+          git status --short
+
       - name: Determine content sufficiency
         id: determine-sufficiency
         shell: bash
@@ -193,55 +245,7 @@ jobs:
           fi
 
           echo "DEBUG: Final sufficiency decision: $(grep 'sufficient=' /tmp/sufficiency_analysis.txt 2>/dev/null || grep 'sufficient=' $GITHUB_OUTPUT)"
-          echo "================================================================"
-
-      - name: Setup OpenCode for Red Hat OpenShift AI
-        shell: bash
-        env:
-          INFERENCE_BASEURL: ${{ env.INFERENCE_BASEURL }}
-          INFERENCE_API_KEY: ${{ env.INFERENCE_API_KEY }}
-        run: |
-          mkdir -p ~/.config/opencode
-          cat > ~/.config/opencode/opencode.json << 'EOJSON'
-          {
-            "$schema": "https://opencode.ai/config.json",
-            "providers": {
-              "openshift": {
-                "package": "@opencode/ai/providers/openai-compatible",
-                "settings": {
-                  "baseURL": "${INFERENCE_BASEURL}",
-                  "apiKey": "${INFERENCE_API_KEY}"
-                }
-              }
-            },
-            "model": "openshift/granite-4-2-30b"
-          }
-          EOJSON
-          echo "OpenCode configured for Red Hat OpenShift AI"
-
-      - name: Install opencode CLI
-        shell: bash
-        run: |
-          if ! command -v opencode &> /dev/null; then
-            echo "Installing opencode CLI via npm..."
-            npm install -g @opencode/cli
-          else
-            echo "opencode CLI already installed: $(opencode --version)"
-          fi
-          echo "OpenCode CLI version: $(opencode --version)"
-
-      - name: Configure git for OpenCode server
-        shell: bash
-        run: |
-          # Configure git user identity for opencode server git operations
-          # (session commits, repository state management, etc.)
-          git config user.email "openhack-agent@users.noreply.github.com"
-          git config user.name "speckit-agent"
-          git config init.defaultBranch main
-          echo "Git configuration (local):"
-          git config --local --list
-          echo "Git status:"
-          git status --short
+          
 
       - name: Run OpenSpec Explore or Propose
         id: openspec-action
