@@ -22,11 +22,11 @@
 
     // Shell and execution
     { "action": "shell",           "resource": "*", "effect": "allow" },
-    { "action": "execute",         "resource": "*", "effect": "allow" },
+    { "action": "execute",         "resource": "*", "effect": "deny" },
 
     // Web and external data
     { "action": "webfetch",        "resource": "*", "effect": "allow" },
-    { "action": "websearch",       "resource": "*", "effect": "allow" },
+    { "action": "websearch",       "resource": "*", "effect": "deny" },
     { "action": "external_directory", "resource": "*", "effect": "allow" },
 
     // Interaction and AI helpers
