@@ -671,11 +671,22 @@ jobs:
 
       - name: Update GitHub Project status to Ready
         if: steps.check-proposals.outputs.has-proposals == 'true'
+        # CRITICAL: continue-on-error is REQUIRED here because the GitHub Projects API
+        # may return HTTP errors (403, 404, 422, 500) that are non-fatal to the
+        # overall workflow. Without this, a single API error causes the entire
+        # workflow to fail with "Process completed with exit code 1." even though
+        # all previous steps (including opencode exploration) succeeded.
+        continue-on-error: true
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           ISSUE_NUMBER="${{ steps.issue.outputs.issue-number }}"
+
+          echo "================================================================"
+          echo "DEBUG: Update GitHub Project status to Ready step started"
+          echo "DEBUG: Issue number: $ISSUE_NUMBER"
+          echo "================================================================"
 
           echo "Updating GitHub Project status to 'Ready' for Issue #$ISSUE_NUMBER"
 
@@ -684,55 +695,106 @@ jobs:
 
           if [ -z "$PROJECT_ID" ]; then
             echo "::warning::Could not extract project ID from URL: $PROJECT_URL"
+            echo "DEBUG: Skipping project status update due to invalid PROJECT_URL"
             exit 0
           fi
 
           echo "Project ID: $PROJECT_ID"
 
-          ITEMS=$(curl -s -H "Authorization: Bearer $GITHUB_TOKEN" \
+          # Fetch project items - capture HTTP status code for debugging
+          echo "DEBUG: Fetching project items for issue #$ISSUE_NUMBER"
+          ITEMS_RESPONSE=$(curl -s -w "\n%{http_code}" -H "Authorization: Bearer $GITHUB_TOKEN" \
             -H "Accept: application/vnd.github+json" \
             "https://api.github.com/projects/$PROJECT_ID/items?query=issue:$ISSUE_NUMBER")
+          ITEMS_HTTP_CODE=$(echo "$ITEMS_RESPONSE" | tail -1)
+          ITEMS_BODY=$(echo "$ITEMS_RESPONSE" | sed '$d')
+          echo "DEBUG: Items API HTTP status: $ITEMS_HTTP_CODE"
+          if [ "$ITEMS_HTTP_CODE" != "200" ]; then
+            echo "::warning::Items API returned HTTP $ITEMS_HTTP_CODE: $ITEMS_BODY"
+            echo "DEBUG: Items response body: $ITEMS_BODY"
+            exit 0
+          fi
 
-          ITEM_ID=$(echo "$ITEMS" | grep -o '"id": [0-9]*' | head -1 | grep -o '[0-9]*')
+          ITEM_ID=$(echo "$ITEMS_BODY" | grep -o '"id": [0-9]*' | head -1 | grep -o '[0-9]*')
 
           if [ -z "$ITEM_ID" ]; then
             echo "::warning::Could not find project item for issue #$ISSUE_NUMBER"
+            echo "DEBUG: Available items in response: $(echo "$ITEMS_BODY" | head -20)"
             exit 0
           fi
 
           echo "Item ID: $ITEM_ID"
 
-          FIELD_CONFIG=$(curl -s -H "Authorization: Bearer $GITHUB_TOKEN" \
+          # Fetch field configuration
+          echo "DEBUG: Fetching project field configuration"
+          FIELD_CONFIG_RESPONSE=$(curl -s -w "\n%{http_code}" -H "Authorization: Bearer $GITHUB_TOKEN" \
             -H "Accept: application/vnd.github+json" \
             "https://api.github.com/projects/$PROJECT_ID/fields")
+          FIELD_CONFIG_HTTP_CODE=$(echo "$FIELD_CONFIG_RESPONSE" | tail -1)
+          FIELD_CONFIG_BODY=$(echo "$FIELD_CONFIG_RESPONSE" | sed '$d')
+          echo "DEBUG: Fields API HTTP status: $FIELD_CONFIG_HTTP_CODE"
+          if [ "$FIELD_CONFIG_HTTP_CODE" != "200" ]; then
+            echo "::warning::Fields API returned HTTP $FIELD_CONFIG_HTTP_CODE: $FIELD_CONFIG_BODY"
+            exit 0
+          fi
 
-          STATUS_FIELD_ID=$(echo "$FIELD_CONFIG" | grep -o '"id": "[^"]*"' | head -1 | cut -d'"' -f4)
+          STATUS_FIELD_ID=$(echo "$FIELD_CONFIG_BODY" | grep -o '"id": "[^"]*"' | head -1 | cut -d'"' -f4)
 
           if [ -z "$STATUS_FIELD_ID" ]; then
             echo "::warning::Could not determine status field ID"
+            echo "DEBUG: Field config response: $FIELD_CONFIG_BODY"
             exit 0
           fi
 
           echo "Status field ID: $STATUS_FIELD_ID"
 
-          FIELD_OPTIONS=$(curl -s -H "Authorization: Bearer $GITHUB_TOKEN" \
+          # Fetch field options
+          echo "DEBUG: Fetching field options for status field"
+          FIELD_OPTIONS_RESPONSE=$(curl -s -w "\n%{http_code}" -H "Authorization: Bearer $GITHUB_TOKEN" \
             -H "Accept: application/vnd.github+json" \
             "https://api.github.com/projects/$PROJECT_ID/fields/$STATUS_FIELD_ID")
-
-          READY_OPTION_ID=$(echo "$FIELD_OPTIONS" | grep -i "ready" | grep -o '"id": [0-9]*' | head -1 | grep -o '[0-9]*')
-
-          if [ -z "$READY_OPTION_ID" ]; then
-            echo "::warning::Could not find 'Ready' option ID"
+          FIELD_OPTIONS_HTTP_CODE=$(echo "$FIELD_OPTIONS_RESPONSE" | tail -1)
+          FIELD_OPTIONS_BODY=$(echo "$FIELD_OPTIONS_RESPONSE" | sed '$d')
+          echo "DEBUG: Field options API HTTP status: $FIELD_OPTIONS_HTTP_CODE"
+          if [ "$FIELD_OPTIONS_HTTP_CODE" != "200" ]; then
+            echo "::warning::Field options API returned HTTP $FIELD_OPTIONS_HTTP_CODE: $FIELD_OPTIONS_BODY"
             exit 0
           fi
 
-          curl -s -X PATCH -H "Authorization: Bearer $GITHUB_TOKEN" \
+          READY_OPTION_ID=$(echo "$FIELD_OPTIONS_BODY" | grep -i "ready" | grep -o '"id": [0-9]*' | head -1 | grep -o '[0-9]*')
+
+          if [ -z "$READY_OPTION_ID" ]; then
+            echo "::warning::Could not find 'Ready' option ID"
+            echo "DEBUG: Field options response: $FIELD_OPTIONS_BODY"
+            exit 0
+          fi
+
+          echo "Ready option ID: $READY_OPTION_ID"
+
+          # PATCH the item to update status - capture response for debugging
+          echo "DEBUG: PATCHing item status"
+          PATCH_PAYLOAD="{\"field_id\": \"$STATUS_FIELD_ID\", \"value\": {\"option_id\": $READY_OPTION_ID}}"
+          echo "DEBUG: PATCH payload: $PATCH_PAYLOAD"
+          PATCH_RESPONSE=$(curl -s -w "\n%{http_code}" -X PATCH -H "Authorization: Bearer $GITHUB_TOKEN" \
             -H "Accept: application/vnd.github+json" \
             -H "Content-Type: application/json" \
-            -d "{"field_id": "$STATUS_FIELD_ID", "value": {"option_id": $READY_OPTION_ID}}" \
-            "https://api.github.com/projects/$PROJECT_ID/items/$ITEM_ID"
+            -d "$PATCH_PAYLOAD" \
+            "https://api.github.com/projects/$PROJECT_ID/items/$ITEM_ID")
+          PATCH_HTTP_CODE=$(echo "$PATCH_RESPONSE" | tail -1)
+          PATCH_BODY=$(echo "$PATCH_RESPONSE" | sed '$d')
+          echo "DEBUG: PATCH API HTTP status: $PATCH_HTTP_CODE"
+          echo "DEBUG: PATCH response body: $PATCH_BODY"
 
-          echo "✓ Updated project status to 'Ready'"
+          if [ "$PATCH_HTTP_CODE" != "200" ] && [ "$PATCH_HTTP_CODE" != "201" ]; then
+            echo "::warning::PATCH API returned HTTP $PATCH_HTTP_CODE: $PATCH_BODY"
+            echo "DEBUG: Failed to update project status via API"
+            exit 0
+          fi
+
+          echo "✓ Updated project status to 'Ready' (HTTP $PATCH_HTTP_CODE)"
+          echo "================================================================"
+          echo "DEBUG: Update GitHub Project status to Ready step completed successfully"
+          echo "================================================================"
 
       - name: Summary
         run: |
