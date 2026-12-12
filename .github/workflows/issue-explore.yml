@@ -473,13 +473,17 @@ jobs:
               #   "1. **Question text**"
               #   "1. **Question text?**"
               #   "10. **Question text with details**"
-              # We also include lines that are just question marks after a number
+              #   "1. **Question text?** and more text"
+              # The key fix: remove the trailing $ anchor so lines ending with ? or other
+              # text after the closing ** are also matched.
               echo "DEBUG: Extracting numbered question lines..."
               echo "DEBUG: About to run grep for numbered questions..."
-              grep -E "^[[:space:]]*[0-9]+[.)][[:space:]]+\*\*.*\*\*$" /tmp/openspec_questions_extracted.txt > /tmp/openspec_questions_only.txt 2>/dev/null || true
+              grep -E "^[[:space:]]*[0-9]+[.)][[:space:]]+\*\*.*\*\*" /tmp/openspec_questions_extracted.txt > /tmp/openspec_questions_only.txt 2>/dev/null || true
               echo "DEBUG: Grep completed, checking result..."
               if [ -f /tmp/openspec_questions_only.txt ]; then
                 echo "DEBUG: Questions file exists, size: $(wc -c < /tmp/openspec_questions_only.txt) bytes"
+                echo "DEBUG: First 3 lines of extracted questions:"
+                head -3 /tmp/openspec_questions_only.txt 2>/dev/null || true
               else
                 echo "DEBUG: Questions file does NOT exist"
               fi
@@ -487,7 +491,13 @@ jobs:
               # Also capture questions that end with a question mark (for broader coverage)
               if [ ! -s /tmp/openspec_questions_only.txt ]; then
                 echo "DEBUG: No numbered questions found with strict pattern, trying broader search..."
-                grep -E "^[[:space:]]*[0-9]+[.)][[:space:]]+.*\?$" /tmp/openspec_questions_extracted.txt > /tmp/openspec_questions_only.txt 2>/dev/null || true
+                grep -E "^[[:space:]]*[0-9]+[.)][[:space:]]+.*\*\*.*" /tmp/openspec_questions_extracted.txt > /tmp/openspec_questions_only.txt 2>/dev/null || true
+                echo "DEBUG: Fallback grep completed, checking result..."
+                if [ -f /tmp/openspec_questions_only.txt ]; then
+                  echo "DEBUG: Fallback questions file size: $(wc -c < /tmp/openspec_questions_only.txt) bytes"
+                  echo "DEBUG: First 3 lines of fallback extracted questions:"
+                  head -3 /tmp/openspec_questions_only.txt 2>/dev/null || true
+                fi
               fi
 
               echo "DEBUG: About to read questions from file..."
