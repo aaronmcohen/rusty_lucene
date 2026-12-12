@@ -598,6 +598,146 @@ jobs:
           echo "DEBUG: GITHUB_OUTPUT contents after writing questions:"
           cat $GITHUB_OUTPUT
 
+      - name: Evaluate question answerability
+        id: evaluate-answerability
+        shell: bash
+        env:
+          INFERENCE_BASEURL: ${{ env.INFERENCE_BASEURL }}
+          INFERENCE_API_KEY: ${{ env.INFERENCE_API_KEY }}
+        run: |
+          set -o pipefail
+          set +e
+
+          QUESTIONS="${{ steps.extract-questions.outputs.questions }}"
+
+          if [ -z "$QUESTIONS" ]; then
+            echo "DEBUG: No questions to evaluate"
+            echo "answerable=false" >> $GITHUB_OUTPUT
+            echo "analysis=No questions extracted to evaluate" >> $GITHUB_OUTPUT
+            exit 0
+          fi
+
+          # Write questions to file for opencode
+          echo "$QUESTIONS" > /tmp/questions_to_evaluate.txt
+
+          # Run opencode to evaluate if questions can be answered using existing content
+          # or easily assumed without asking the user
+          opencode run \
+            --title "Software Factory - Evaluate Question Answerability - Issue #${{ steps.issue.outputs.issue-number }}" \
+            --auto \
+            --standalone \
+            --file /tmp/questions_to_evaluate.txt \
+            'Evaluate these open questions from a GitHub Issue. Determine which questions can be answered using existing content in the repository or can be easily assumed without asking the user.
+
+            Respond with ONLY one of:
+            - "ANSWERABLE" if all or most questions can be answered from existing repository content or easily assumed
+            - "NOT_ANSWERABLE" if user clarification is required for any question
+
+            If "ANSWERABLE", also provide brief suggested answers for each question that can be resolved. Focus on answers that can be derived from:
+            1. Existing code, documentation, or configuration in the repository
+            2. Standard conventions or defaults that can be reasonably assumed
+            3. Common patterns in the codebase
+
+            If "NOT_ANSWERABLE", explain which questions require user clarification and why.' > /tmp/answerability_analysis.txt 2>&1
+
+          ANALYSIS_EXIT_CODE=$?
+          ANALYSIS_OUTPUT=$(cat /tmp/answerability_analysis.txt 2>/dev/null || echo "")
+
+          echo "DEBUG: Answerability analysis exit code: $ANALYSIS_EXIT_CODE"
+          echo "DEBUG: Analysis output (first 500 chars): ${ANALYSIS_OUTPUT:0:500}"
+
+          if [ $ANALYSIS_EXIT_CODE -ne 0 ] || [ -z "$ANALYSIS_OUTPUT" ]; then
+            echo "DEBUG: Analysis failed, defaulting to NOT_ANSWERABLE"
+            echo "answerable=false" >> $GITHUB_OUTPUT
+            echo "analysis=Analysis failed, defaulting to NOT_ANSWERABLE" >> $GITHUB_OUTPUT
+          elif echo "$ANALYSIS_OUTPUT" | grep -qi "^ANSWERABLE"; then
+            echo "DEBUG: Questions are answerable"
+            echo "answerable=true" >> $GITHUB_OUTPUT
+            echo "analysis=$ANALYSIS_OUTPUT" >> $GITHUB_OUTPUT
+          else
+            echo "DEBUG: Questions are NOT answerable"
+            echo "answerable=false" >> $GITHUB_OUTPUT
+            echo "analysis=$ANALYSIS_OUTPUT" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Update issue description with answers
+        id: update-issue-with-answers
+        if: steps.evaluate-answerability.outputs.answerable == 'true'
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const issueNumber = '${{ steps.issue.outputs.issue-number }}';
+            const analysisOutput = `${{ steps.evaluate-answerability.outputs.analysis }}`;
+
+            console.log("DEBUG: Updating issue #" + issueNumber + " with answered questions");
+            console.log("DEBUG: Analysis output length:", analysisOutput.length);
+
+            // Get current issue details
+            const issue = await github.rest.issues.get({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: issueNumber
+            });
+
+            const currentBody = issue.data.body || '';
+            const currentTitle = issue.data.title;
+
+            // Parse the analysis output to extract just the answers portion
+            // The analysis format is: ANSWERABLE\n\n<answers>
+            let answersSection = '';
+            const lines = analysisOutput.split('\n');
+            let foundAnswerable = false;
+            let capture = false;
+
+            for (const line of lines) {
+              if (line.trim().toUpperCase() === 'ANSWERABLE') {
+                foundAnswerable = true;
+                capture = true;
+                continue;
+              }
+              if (capture) {
+                answersSection += line + '\n';
+              }
+            }
+
+            // If we couldn't parse the format, use the full analysis
+            if (!foundAnswerable || answersSection.trim() === '') {
+              answersSection = analysisOutput;
+            }
+
+            // Build the answers section to append to the issue
+            const answeredSection = `
+
+            ## OpenSpec Explore - Answered Questions
+
+            The following open questions from the exploration can be answered using existing repository content or easily assumed:
+
+            ${answersSection.trim()}
+
+            _This section was automatically generated by the Software Factory exploration process to address resolvable questions._`;
+
+            // Combine current body with answers section
+            let newBody = currentBody;
+            if (newBody && newBody.trim() !== '') {
+              newBody = newBody + answeredSection;
+            } else {
+              newBody = answeredSection;
+            }
+
+            // Update the issue body
+            const updatedIssue = await github.rest.issues.update({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: issueNumber,
+              body: newBody
+            });
+
+            console.log("DEBUG: Issue #" + issueNumber + " updated successfully");
+            console.log("DEBUG: New body length:", newBody.length);
+
+            core.setOutput('updated', 'true');
+            core.setOutput('new-body-length', String(newBody.length));
+
       - name: Post fallback comment if questions extraction failed
         # This step runs if the questions extraction produced empty results
         # but the exploration completed successfully. It ensures the user
