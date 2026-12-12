@@ -87,6 +87,25 @@ jobs:
             core.setOutput('url', issue.data.html_url);
             core.setOutput('assignee', issue.data.assignee?.login || '');
 
+      # CRITICAL: Write issue body to file using actions/github-script (Node.js).
+      # This avoids bash string interpolation of the issue body, which contains
+      # markdown with special characters (lines starting with "-", section
+      # symbols "§", quotes, parentheses) that bash interprets as shell syntax.
+      # The file is then read by subsequent bash steps, which is safe.
+      - name: Write issue body to file
+        id: write-issue-body
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const issue = await github.rest.issues.get({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: ${{ steps.issue.outputs.issue-number }}
+            });
+            const fs = require('fs');
+            fs.writeFileSync('/tmp/issue_body.txt', issue.data.body || '');
+            console.log('Wrote issue body to /tmp/issue_body.txt');
+
       - name: Determine content sufficiency
         id: determine-sufficiency
         shell: bash
@@ -100,20 +119,33 @@ jobs:
 
           ISSUE_NUMBER="${{ steps.issue.outputs.issue-number }}"
           ISSUE_TITLE="${{ steps.issue-details.outputs.title }}"
-          ISSUE_BODY="${{ steps.issue-details.outputs.body }}"
 
           echo "================================================================"
           echo "DEBUG: Determine content sufficiency step started"
           echo "DEBUG: Issue number: $ISSUE_NUMBER"
           echo "DEBUG: Issue title: $ISSUE_TITLE"
-          echo "DEBUG: Issue body length: ${#ISSUE_BODY}"
+          echo "DEBUG: Issue body file: /tmp/issue_body.txt"
           echo "================================================================"
 
-          # Write issue body to a file to avoid shell command injection
-          # Use a more robust sanitization that handles all special characters
-          # that bash might interpret: backticks, $, `, \, and parentheses
-          ISSUE_BODY_SANITIZED=$(printf '%s' "$ISSUE_BODY" | sed -e 's/\\/\\\\/g' -e 's/`/\\`/g' -e 's/\$/\\\$/g' -e 's/"/\\"/g')
-          printf '%s' "$ISSUE_BODY_SANITIZED" > /tmp/issue_body_for_analysis.txt
+          # Read the issue body from the file written by the 'Write issue body to file' step.
+          # This avoids bash string interpolation of the issue body, which contains
+          # markdown with special characters (lines starting with "-", section
+          # symbols "§", quotes, parentheses) that bash would interpret as shell syntax.
+          ISSUE_BODY_FILE="/tmp/issue_body.txt"
+          if [ ! -f "$ISSUE_BODY_FILE" ]; then
+            echo "::error::Issue body file not found at $ISSUE_BODY_FILE"
+            exit 1
+          fi
+          ISSUE_BODY_SIZE=$(wc -c < "$ISSUE_BODY_FILE")
+          echo "DEBUG: Issue body file size: $ISSUE_BODY_SIZE bytes"
+          echo "DEBUG: First 200 chars of issue body:"
+          head -c 200 "$ISSUE_BODY_FILE" || true
+          echo ""
+          echo "================================================================"
+
+          # Write issue body to analysis file (copy, no sanitization needed since
+          # we're reading from a file, not interpolating into bash commands)
+          cp "$ISSUE_BODY_FILE" /tmp/issue_body_for_analysis.txt
 
           echo "DEBUG: Wrote sanitized issue body to /tmp/issue_body_for_analysis.txt"
           echo "DEBUG: File size: $(wc -c < /tmp/issue_body_for_analysis.txt) bytes"
@@ -224,7 +256,6 @@ jobs:
 
           ISSUE_NUMBER="${{ steps.issue.outputs.issue-number }}"
           ISSUE_TITLE="${{ steps.issue-details.outputs.title }}"
-          ISSUE_BODY="${{ steps.issue-details.outputs.body }}"
           ISSUE_AUTHOR="${{ steps.issue-details.outputs.author }}"
           ISSUE_LABELS="${{ steps.issue-details.outputs.labels }}"
 
@@ -232,7 +263,7 @@ jobs:
           echo "DEBUG: Run OpenSpec Explore or Propose step started"
           echo "DEBUG: Issue number: $ISSUE_NUMBER"
           echo "DEBUG: Issue title: $ISSUE_TITLE"
-          echo "DEBUG: Issue body length: ${#ISSUE_BODY}"
+          echo "DEBUG: Issue body file: /tmp/issue_body.txt"
           echo "================================================================"
 
           # Determine which action to run based on content sufficiency
@@ -255,11 +286,19 @@ jobs:
           echo "Author: @$ISSUE_AUTHOR"
           echo "Labels: $ISSUE_LABELS"
 
-          # Write issue body to a file to avoid shell command injection
-          # Use a more robust sanitization that handles all special characters
-          # that bash might interpret: backticks, $, `, \, and parentheses
-          ISSUE_BODY_SANITIZED=$(printf '%s' "$ISSUE_BODY" | sed -e 's/\\/\\\\/g' -e 's/`/\\`/g' -e 's/\$/\\\$/g' -e 's/"/\\"/g')
-          printf '%s' "$ISSUE_BODY_SANITIZED" > /tmp/issue_body.txt
+          # Read the issue body from the file written by the 'Write issue body to file' step.
+          # This avoids bash string interpolation of the issue body, which contains
+          # markdown with special characters (lines starting with "-", section
+          # symbols "§", quotes, parentheses) that bash would interpret as shell syntax.
+          ISSUE_BODY_FILE="/tmp/issue_body.txt"
+          if [ ! -f "$ISSUE_BODY_FILE" ]; then
+            echo "::error::Issue body file not found at $ISSUE_BODY_FILE"
+            exit 1
+          fi
+          echo "DEBUG: Issue body file size: $(wc -c < "$ISSUE_BODY_FILE") bytes"
+          echo "DEBUG: First 500 chars of issue body:"
+          head -c 500 "$ISSUE_BODY_FILE" || true
+          echo ""
 
           echo "DEBUG: Wrote sanitized issue body to /tmp/issue_body.txt"
           echo "DEBUG: File size: $(wc -c < /tmp/issue_body.txt) bytes"
