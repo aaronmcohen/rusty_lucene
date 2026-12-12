@@ -150,9 +150,14 @@ jobs:
         run: |
           # Configure git user identity for opencode server git operations
           # (session commits, repository state management, etc.)
-          git config useremail "openhack-agent@users.noreply.github.com"
+          git config user.email "openhack-agent@users.noreply.github.com"
           git config user.name "speckit-agent"
           git config init.defaultBranch main
+          # DEBUG: Print git config key format for troubleshooting
+          echo "DEBUG: Testing git config key format..."
+          git config --get user.email || echo "DEBUG: user.email not set"
+          git config --get user.name || echo "DEBUG: user.name not set"
+          git config --get init.defaultBranch || echo "DEBUG: init.defaultBranch not set"
           echo "Git configuration (local):"
           git config --local --list
           echo "Git status:"
