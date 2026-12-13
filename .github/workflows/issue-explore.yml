@@ -117,6 +117,7 @@ jobs:
           INFERENCE_API_KEY: ${{ env.INFERENCE_API_KEY }}
         run: |
           mkdir -p ~/.config/opencode
+          # Write the config file with single quotes to preserve $schema literal
           cat > ~/.config/opencode/opencode.json << 'EOJSON'
           {
             "$schema": "https://opencode.ai/config.json",
@@ -124,14 +125,17 @@ jobs:
               "openshift": {
                 "package": "@opencode/ai/providers/openai-compatible",
                 "settings": {
-                  "baseURL": "${INFERENCE_BASEURL}",
-                  "apiKey": "${INFERENCE_API_KEY}"
+                  "baseURL": "__INFERENCE_BASEURL__",
+                  "apiKey": "__INFERENCE_API_KEY__"
                 }
               }
             },
             "model": "openshift/granite-4-2-30b"
           }
           EOJSON
+          # Substitute the placeholders with actual environment variable values
+          sed -i "s|__INFERENCE_BASEURL__|${INFERENCE_BASEURL}|g" ~/.config/opencode/opencode.json
+          sed -i "s|__INFERENCE_API_KEY__|${INFERENCE_API_KEY}|g" ~/.config/opencode/opencode.json
           echo "OpenCode configured for Red Hat OpenShift AI"
 
       - name: Install opencode CLI
@@ -216,10 +220,13 @@ jobs:
           # Run opencode to analyze if the issue has ambiguities
           # Use a subshell with explicit error handling to prevent bash from
           # interpreting any content from the issue body
+          # CRITICAL: Explicitly specify the model in the format provider/model
+          # to ensure we use Red Hat OpenShift AI inference, not the free service.
           opencode run \
             --title "Software Factory - Analyze Issue Sufficiency - #$ISSUE_NUMBER" \
             --auto \
             --standalone \
+            --model openshift/granite-4-2-30b \
             --file /tmp/issue_body_for_analysis.txt \
             "Analyze this GitHub Issue. Are there any blocking ambiguities, unclear requirements, or open questions that need clarification? Respond with only 'AMBIGUOUS' if issues need exploration, or 'CLEAR' if the requirements are well-defined and sufficient to propose concrete changes." > /tmp/sufficiency_analysis.txt 2>&1
 
@@ -340,6 +347,7 @@ jobs:
             --title "$TITLE" \
             --auto \
             --standalone \
+            --model openshift/granite-4-2-30b \
             --file /tmp/issue_body.txt \
             "$PROMPT" > /tmp/openspec_action_output.txt 2>&1
 
@@ -620,12 +628,35 @@ jobs:
           # Write questions to file for opencode
           echo "$QUESTIONS" > /tmp/questions_to_evaluate.txt
 
+          # ADDITIONAL DEBUG: Show the questions being evaluated
+          echo "DEBUG: Questions file size: $(wc -c < /tmp/questions_to_evaluate.txt) bytes"
+          echo "DEBUG: First 500 chars of questions file:"
+          head -c 500 /tmp/questions_to_evaluate.txt || true
+          echo ""
+          echo "DEBUG: Last 200 chars of questions file:"
+          tail -c 200 /tmp/questions_to_evaluate.txt || true
+          echo ""
+
+          # ADDITIONAL DEBUG: Check if opencode binary exists and its version
+          echo "DEBUG: Checking opencode binary..."
+          which opencode
+          opencode --version
+
+          # ADDITIONAL DEBUG: Show the opencode configuration being used
+          echo "DEBUG: opencode configuration file contents:"
+          cat ~/.config/opencode/opencode.json 2>/dev/null || echo "No opencode config found"
+          echo ""
+
           # Run opencode to evaluate if questions can be answered using existing content
           # or easily assumed without asking the user
+          # CRITICAL: Explicitly specify the OpenShift AI model
+          # to ensure we use Red Hat OpenShift AI inference, not the free service.
+          # Format: provider/model#variant (e.g., openshift/granite-4-2-30b)
           opencode run \
             --title "Software Factory - Evaluate Question Answerability - Issue #${{ steps.issue.outputs.issue-number }}" \
             --auto \
             --standalone \
+            --model openshift/granite-4-2-30b \
             --file /tmp/questions_to_evaluate.txt \
             'Evaluate these open questions from a GitHub Issue. Determine which questions can be answered using existing content in the repository or can be easily assumed without asking the user.
 
@@ -646,8 +677,28 @@ jobs:
           echo "DEBUG: Answerability analysis exit code: $ANALYSIS_EXIT_CODE"
           echo "DEBUG: Analysis output (first 500 chars): ${ANALYSIS_OUTPUT:0:500}"
 
+          # ADDITIONAL DEBUG: Show the full analysis output size and content
+          ANALYSIS_OUTPUT_SIZE=$(wc -c < /tmp/answerability_analysis.txt)
+          echo "DEBUG: Analysis output size: $ANALYSIS_OUTPUT_SIZE bytes"
+          if [ $ANALYSIS_OUTPUT_SIZE -lt 10000 ]; then
+            echo "DEBUG: Full analysis output:"
+            cat /tmp/answerability_analysis.txt
+          else
+            echo "DEBUG: Output truncated (too large: $ANALYSIS_OUTPUT_SIZE bytes)"
+            tail -c 5000 /tmp/answerability_analysis.txt
+          fi
+          echo ""
+
           if [ $ANALYSIS_EXIT_CODE -ne 0 ] || [ -z "$ANALYSIS_OUTPUT" ]; then
             echo "DEBUG: Analysis failed, defaulting to NOT_ANSWERABLE"
+            # ADDITIONAL DEBUG: Show any error details from the opencode output
+            if [ -f /tmp/answerability_analysis.txt ]; then
+              ERROR_LINES=$(grep -iE "(error|failed|exception|panic|limit|quota|usage)" /tmp/answerability_analysis.txt 2>/dev/null | head -20)
+              if [ -n "$ERROR_LINES" ]; then
+                echo "DEBUG: Error details found in analysis output:"
+                echo "$ERROR_LINES"
+              fi
+            fi
             echo "answerable=false" >> $GITHUB_OUTPUT
             echo "analysis=Analysis failed, defaulting to NOT_ANSWERABLE" >> $GITHUB_OUTPUT
           elif echo "$ANALYSIS_OUTPUT" | grep -qi "^ANSWERABLE"; then
