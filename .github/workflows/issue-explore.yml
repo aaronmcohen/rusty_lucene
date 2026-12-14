@@ -153,12 +153,18 @@ jobs:
         shell: bash
         env:
           INFERENCE_BASEURL: ${{ env.INFERENCE_BASEURL }}
+          INFERENCE_API_KEY: ${{ env.INFERENCE_API_KEY }}
         run: |
           echo "DEBUG: Verifying inference endpoint connectivity"
           echo "DEBUG: INFERENCE_BASEURL: $INFERENCE_BASEURL"
+          echo "DEBUG: INFERENCE_API_KEY is set: $([ -n "$INFERENCE_API_KEY" ] && echo 'yes' || echo 'no')"
           if [ -n "$INFERENCE_BASEURL" ]; then
-            HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" "$INFERENCE_BASEURL" || echo "000")
+            # Use verbose curl with auth header to get detailed response info
+            HTTP_RESPONSE=$(curl -s -w "\n%{http_code}" -H "Authorization: Bearer $INFERENCE_API_KEY" "$INFERENCE_BASEURL" 2>&1)
+            HTTP_CODE=$(echo "$HTTP_RESPONSE" | tail -n1)
+            RESPONSE_BODY=$(echo "$HTTP_RESPONSE" | head -n -1)
             echo "DEBUG: Inference endpoint HTTP code: $HTTP_CODE"
+            echo "DEBUG: Inference endpoint response body: $RESPONSE_BODY"
             if [ "$HTTP_CODE" = "200" ]; then
               echo "DEBUG: Inference endpoint is reachable and returns 200"
             elif [ "$HTTP_CODE" = "401" ] || [ "$HTTP_CODE" = "403" ]; then
