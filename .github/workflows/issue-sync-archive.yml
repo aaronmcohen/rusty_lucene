@@ -100,11 +100,11 @@ jobs:
                   "apiKey": "${INFERENCE_API_KEY}"
                 },
                 "models": {
-                  "granite-4-2-30b": {}
+                  "openshift/granite-4-2-30b": {}
                 }
               }
             },
-            "model": "granite-4-2-30b"
+            "model": "openshift/granite-4-2-30b"
           }
           EOF
 
