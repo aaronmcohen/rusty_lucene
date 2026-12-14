@@ -117,7 +117,7 @@ jobs:
                 }
               }
             },
-            "model": "openshift/granite-4-2-30b"
+            "model": "granite-4-2-30b"
           }
           EOF
 

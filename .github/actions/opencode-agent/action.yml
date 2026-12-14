@@ -56,7 +56,7 @@ runs:
         printf '      }\n' >> ~/.config/opencode/opencode.json
         printf '    }\n' >> ~/.config/opencode/opencode.json
         printf '  },\n' >> ~/.config/opencode/opencode.json
-        printf '  "model": "openshift/granite-4-2-30b"\n' >> ~/.config/opencode/opencode.json
+        printf '  "model": "granite-4-2-30b"\n' >> ~/.config/opencode/opencode.json
         printf '}\n' >> ~/.config/opencode/opencode.json
 
     - name: Run OpenCode agent
@@ -72,7 +72,7 @@ runs:
           echo "Using GitHub Issue #${{ inputs.issue-number }} as input for the Software Factory"
         fi
 
-        echo "Running OpenCode agent with model: openshift/granite-4-2-30b"
+        echo "Running OpenCode agent with model: granite-4-2-30b"
 
         opencode run \
           --title "Software Factory Analysis" \
