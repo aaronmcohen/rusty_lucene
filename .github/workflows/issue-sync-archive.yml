@@ -98,6 +98,9 @@ jobs:
                 "settings": {
                   "baseURL": "${INFERENCE_BASEURL}",
                   "apiKey": "${INFERENCE_API_KEY}"
+                },
+                "models": {
+                  "granite-4-2-30b": {}
                 }
               }
             },
