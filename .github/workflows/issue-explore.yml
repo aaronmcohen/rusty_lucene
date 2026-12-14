@@ -267,11 +267,18 @@ jobs:
             --standalone \
             --model openshift/granite-4-2-30b \
             --file /tmp/issue_body_for_analysis.txt \
-            "Analyze this GitHub Issue. Are there any blocking ambiguities, unclear requirements, or open questions that need clarification? Respond with only 'AMBIGUOUS' if issues need exploration, or 'CLEAR' if the requirements are well-defined and sufficient to propose concrete changes." > /tmp/sufficiency_analysis.txt 2>&1
+            "Analyze this GitHub Issue. Are there any blocking ambiguities, unclear requirements, or open questions that need clarification? Respond with only 'AMBIGUOUS' if issues need exploration, or 'CLEAR' if the requirements are well-defined and sufficient to propose concrete changes." > /tmp/sufficiency_analysis.txt 2>/tmp/sufficiency_stderr.txt
 
           # Capture the exit code IMMEDIATELY after opencode runs
           ANALYSIS_EXIT_CODE=$?
           echo "DEBUG: opencode exit code: $ANALYSIS_EXIT_CODE"
+
+          # ADDITIONAL DEBUG: Show stderr content if it exists
+          if [ -f /tmp/sufficiency_stderr.txt ]; then
+            echo "DEBUG: opencode stderr content:"
+            cat /tmp/sufficiency_stderr.txt
+            echo ""
+          fi
 
           # Read the analysis output
           ANALYSIS_OUTPUT=$(cat /tmp/sufficiency_analysis.txt 2>/dev/null || echo "")
@@ -388,11 +395,18 @@ jobs:
             --standalone \
             --model openshift/granite-4-2-30b \
             --file /tmp/issue_body.txt \
-            "$PROMPT" > /tmp/openspec_action_output.txt 2>&1
+            "$PROMPT" > /tmp/openspec_action_output.txt 2>/tmp/openspec_action_stderr.txt
 
           # Capture the exit code IMMEDIATELY after opencode runs
           OPENCODE_EXIT_CODE=$?
           echo "DEBUG: opencode exit code: $OPENCODE_EXIT_CODE"
+
+          # ADDITIONAL DEBUG: Show stderr content if it exists
+          if [ -f /tmp/openspec_action_stderr.txt ]; then
+            echo "DEBUG: opencode stderr content:"
+            cat /tmp/openspec_action_stderr.txt
+            echo ""
+          fi
 
           # Debug: Show the exit code file for verification
           echo "DEBUG: Writing exit code to /tmp/opencode_exit_code.txt"
@@ -708,10 +722,17 @@ jobs:
             2. Standard conventions or defaults that can be reasonably assumed
             3. Common patterns in the codebase
 
-            If "NOT_ANSWERABLE", explain which questions require user clarification and why.' > /tmp/answerability_analysis.txt 2>&1
+            If "NOT_ANSWERABLE", explain which questions require user clarification and why.' > /tmp/answerability_analysis.txt 2>/tmp/answerability_stderr.txt
 
           ANALYSIS_EXIT_CODE=$?
           ANALYSIS_OUTPUT=$(cat /tmp/answerability_analysis.txt 2>/dev/null || echo "")
+
+          # ADDITIONAL DEBUG: Show stderr content if it exists
+          if [ -f /tmp/answerability_stderr.txt ]; then
+            echo "DEBUG: opencode stderr content:"
+            cat /tmp/answerability_stderr.txt
+            echo ""
+          fi
 
           echo "DEBUG: Answerability analysis exit code: $ANALYSIS_EXIT_CODE"
           echo "DEBUG: Analysis output (first 500 chars): ${ANALYSIS_OUTPUT:0:500}"
