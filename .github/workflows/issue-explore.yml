@@ -130,7 +130,7 @@ jobs:
                 }
               }
             },
-            "model": "curvebender/granite-4-2-30b"
+            "model": "granite-4-2-30b"
           }
           EOJSON
           # Substitute the placeholders with actual environment variable values
@@ -262,7 +262,7 @@ jobs:
             --title "Software Factory - Analyze Issue Sufficiency - #$ISSUE_NUMBER" \
             --auto \
             --standalone \
-            --model curvebender/granite-4-2-30b \
+            --model granite-4-2-30b \
             --file /tmp/issue_body_for_analysis.txt \
             "Analyze this GitHub Issue. Are there any blocking ambiguities, unclear requirements, or open questions that need clarification? Respond with only 'AMBIGUOUS' if issues need exploration, or 'CLEAR' if the requirements are well-defined and sufficient to propose concrete changes." > /tmp/sufficiency_analysis.txt 2>&1
 
@@ -383,7 +383,7 @@ jobs:
             --title "$TITLE" \
             --auto \
             --standalone \
-            --model curvebender/granite-4-2-30b \
+            --model granite-4-2-30b \
             --file /tmp/issue_body.txt \
             "$PROMPT" > /tmp/openspec_action_output.txt 2>&1
 
@@ -692,7 +692,7 @@ jobs:
             --title "Software Factory - Evaluate Question Answerability - Issue #${{ steps.issue.outputs.issue-number }}" \
             --auto \
             --standalone \
-            --model curvebender/granite-4-2-30b \
+            --model granite-4-2-30b \
             --file /tmp/questions_to_evaluate.txt \
             'Evaluate these open questions from a GitHub Issue. Determine which questions can be answered using existing content in the repository or can be easily assumed without asking the user.
 
