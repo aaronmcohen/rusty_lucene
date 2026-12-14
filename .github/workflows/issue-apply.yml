@@ -117,7 +117,7 @@ jobs:
                 }
               }
             },
-            "model": "granite-4-2-30b"
+            "model": "curvebender/granite-4-2-30b"
           }
           EOF
 
