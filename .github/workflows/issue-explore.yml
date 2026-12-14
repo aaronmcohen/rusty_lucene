@@ -149,6 +149,27 @@ jobs:
           fi
           echo "OpenCode CLI version: $(opencode --version)"
 
+      - name: Verify inference endpoint connectivity
+        shell: bash
+        env:
+          INFERENCE_BASEURL: ${{ env.INFERENCE_BASEURL }}
+        run: |
+          echo "DEBUG: Verifying inference endpoint connectivity"
+          echo "DEBUG: INFERENCE_BASEURL: $INFERENCE_BASEURL"
+          if [ -n "$INFERENCE_BASEURL" ]; then
+            HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" "$INFERENCE_BASEURL" || echo "000")
+            echo "DEBUG: Inference endpoint HTTP code: $HTTP_CODE"
+            if [ "$HTTP_CODE" = "200" ]; then
+              echo "DEBUG: Inference endpoint is reachable and returns 200"
+            elif [ "$HTTP_CODE" = "401" ] || [ "$HTTP_CODE" = "403" ]; then
+              echo "DEBUG: Inference endpoint requires authentication (HTTP $HTTP_CODE)"
+            else
+              echo "::warning::Inference endpoint returned unexpected HTTP code: $HTTP_CODE"
+            fi
+          else
+            echo "::warning::INFERENCE_BASEURL is not set, inference endpoint cannot be verified"
+          fi
+
       - name: Configure git for OpenCode server
         shell: bash
         run: |
