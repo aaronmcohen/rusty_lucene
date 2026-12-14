@@ -661,6 +661,10 @@ jobs:
 
       - name: Evaluate question answerability
         id: evaluate-answerability
+        # Only run answerability evaluation when in explore mode (not propose mode)
+        # Question answerability is only relevant when exploring open questions,
+        # not when proposing new changes based on sufficient requirements.
+        if: steps.determine-sufficiency.outputs.sufficient == 'false'
         shell: bash
         env:
           INFERENCE_BASEURL: ${{ env.INFERENCE_BASEURL }}
@@ -764,11 +768,23 @@ jobs:
           elif echo "$ANALYSIS_OUTPUT" | grep -qi "^ANSWERABLE"; then
             echo "DEBUG: Questions are answerable"
             echo "answerable=true" >> $GITHUB_OUTPUT
-            echo "analysis=$ANALYSIS_OUTPUT" >> $GITHUB_OUTPUT
+            # Use heredoc format for multi-line output to handle special characters
+            # This prevents GitHub Actions errors when output contains backticks, newlines, etc.
+            {
+              echo "analysis<<ANALYSIS_END"
+              echo "$ANALYSIS_OUTPUT"
+              echo "ANALYSIS_END"
+            } >> $GITHUB_OUTPUT
           else
             echo "DEBUG: Questions are NOT answerable"
             echo "answerable=false" >> $GITHUB_OUTPUT
-            echo "analysis=$ANALYSIS_OUTPUT" >> $GITHUB_OUTPUT
+            # Use heredoc format for multi-line output to handle special characters
+            # This prevents GitHub Actions errors when output contains backticks, newlines, etc.
+            {
+              echo "analysis<<ANALYSIS_END"
+              echo "$ANALYSIS_OUTPUT"
+              echo "ANALYSIS_END"
+            } >> $GITHUB_OUTPUT
           fi
 
       - name: Update issue description with answers
