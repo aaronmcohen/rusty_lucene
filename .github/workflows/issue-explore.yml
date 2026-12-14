@@ -129,11 +129,11 @@ jobs:
                   "apiKey": "__INFERENCE_API_KEY__"
                 },
                 "models": {
-                  "curvebender/granite-4-2-30b": {}
+                  "granite-4-2-30b": {}
                 }
               }
             },
-            "model": "curvebender/granite-4-2-30b"
+            "model": "openshift/granite-4-2-30b"
           }
           EOJSON
           # Substitute the placeholders with actual environment variable values
