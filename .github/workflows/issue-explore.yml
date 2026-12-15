@@ -14,6 +14,7 @@ permissions:
   contents: write
   issues: write
   pull-requests: write
+  repository-projects: read
 
 env:
   INFERENCE_BASEURL: ${{ vars.INFERENCE_BASEURL }}
@@ -991,14 +992,19 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           ISSUE_NUMBER="${{ steps.issue.outputs.issue-number }}"
-          BRANCH_NAME="sf-propose-${ISSUE_NUMBER}-$(date +%s)"
+          BRANCH_NAME="sf-propose-${ISSUE_NUMBER}"
 
           # Configure git for branching
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
           # Create and checkout the new branch
-          git checkout -b "$BRANCH_NAME"
+          if git rev-parse --verify "$BRANCH_NAME" 2>/dev/null; then
+            echo "Branch $BRANCH_NAME already exists, checking it out"
+            git checkout "$BRANCH_NAME"
+          else
+            git checkout -b "$BRANCH_NAME"
+          fi
 
           # Add the branch name to GitHub Actions output
           echo "branch-name=$BRANCH_NAME" >> $GITHUB_OUTPUT
