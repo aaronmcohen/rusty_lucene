@@ -39,6 +39,37 @@ jobs:
           persist-credentials: true
           submodules: recursive
 
+      - name: Determine branch from issue label
+        id: determine-branch
+        shell: bash
+        run: |
+          ISSUE_NUMBER="${{ steps.issue.outputs.issue-number }}"
+
+          # Get issue labels
+          # Unset GITHUB_TOKEN since gh CLI is already authenticated via the GitHub token
+          unset GITHUB_TOKEN
+          LABELS=$(gh issue view "$ISSUE_NUMBER" --json labels --jq '.labels[].name' 2>/dev/null || echo "[]")
+
+          # Look for sf-branch label
+          BRANCH_NAME=$(echo "$LABELS" | grep -o 'sf-branch:[^"]*' | cut -d: -f2 | tr -d '"')
+
+          if [ -n "$BRANCH_NAME" ]; then
+            echo "branch-name=$BRANCH_NAME" >> $GITHUB_OUTPUT
+            echo "Found branch from label: $BRANCH_NAME"
+          else
+            echo "branch-name=" >> $GITHUB_OUTPUT
+            echo "No sf-branch label found"
+          fi
+
+      - name: Checkout proposal branch
+        if: steps.determine-branch.outputs.branch-name != ''
+        shell: bash
+        run: |
+          BRANCH_NAME="${{ steps.determine-branch.outputs.branch-name }}"
+          echo "Checking out branch: $BRANCH_NAME"
+          git fetch origin "$BRANCH_NAME"
+          git checkout "$BRANCH_NAME"
+
       - name: Initialize submodules
         run: |
           git config --get "submodule..opencode/plugins/opencode-v2-lsp-support.path" || git config submodule.".opencode/plugins/opencode-v2-lsp-support".path ".opencode/plugins/opencode-v2-lsp-support"

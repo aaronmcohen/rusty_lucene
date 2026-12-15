@@ -439,6 +439,10 @@ jobs:
 
       - name: Extract open questions from explore output
         id: extract-questions
+        # Only run extraction when in explore mode (not propose mode)
+        # Open questions are only relevant when exploring open questions,
+        # not when proposing new changes based on sufficient requirements.
+        if: steps.determine-sufficiency.outputs.sufficient == 'false'
         continue-on-error: true
         shell: bash
         run: |
@@ -792,7 +796,10 @@ jobs:
 
       - name: Update issue description with answers
         id: update-issue-with-answers
-        if: steps.evaluate-answerability.outputs.answerable == 'true'
+        # Only run in explore mode (not propose mode)
+        # Answerability evaluation is only relevant when exploring open questions,
+        # not when proposing new changes based on sufficient requirements.
+        if: steps.determine-sufficiency.outputs.sufficient == 'false' && steps.evaluate-answerability.outputs.answerable == 'true'
         uses: actions/github-script@v8
         with:
           script: |
@@ -872,7 +879,8 @@ jobs:
         # This step runs if the questions extraction produced empty results
         # but the exploration completed successfully. It ensures the user
         # is notified that the exploration finished but questions couldn't be extracted.
-        if: steps.extract-questions.outputs.questions == '' && steps.openspec-action.outputs.opencode-exit-code == '0'
+        # Only run in explore mode (not propose mode).
+        if: steps.determine-sufficiency.outputs.sufficient == 'false' && steps.extract-questions.outputs.questions == '' && steps.openspec-action.outputs.opencode-exit-code == '0'
         uses: actions/github-script@v8
         with:
           script: |
@@ -898,8 +906,10 @@ jobs:
             console.log("Posted fallback comment about questions extraction failure");
 
       - name: Post open questions as issue comment
-        # Always run this step - we want to post a comment whether opencode succeeded or failed
-        if: steps.extract-questions.outputs.questions != ''
+        # Only run this step when in explore mode (not propose mode)
+        # Open questions are only relevant when exploring open questions,
+        # not when proposing new changes based on sufficient requirements.
+        if: steps.determine-sufficiency.outputs.sufficient == 'false' && steps.extract-questions.outputs.questions != ''
         uses: actions/github-script@v8
         with:
           script: |
@@ -973,8 +983,77 @@ jobs:
             echo "No proposal files generated"
           fi
 
-      - name: Update GitHub Project status to Ready
+      - name: Create branch for proposal and update issue description
         if: steps.check-proposals.outputs.has-proposals == 'true'
+        id: create-proposal-branch
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ISSUE_NUMBER="${{ steps.issue.outputs.issue-number }}"
+          BRANCH_NAME="sf-propose-${ISSUE_NUMBER}-$(date +%s)"
+
+          # Configure git for branching
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          # Create and checkout the new branch
+          git checkout -b "$BRANCH_NAME"
+
+          # Add the branch name to GitHub Actions output
+          echo "branch-name=$BRANCH_NAME" >> $GITHUB_OUTPUT
+          echo "Created branch: $BRANCH_NAME"
+
+          # Push the branch
+          git push origin "$BRANCH_NAME"
+          echo "Pushed branch: $BRANCH_NAME"
+
+          # Add a label to the issue with the branch name so other workflows can find it
+          # Unset GITHUB_TOKEN since gh CLI is already authenticated via the GitHub token
+          unset GITHUB_TOKEN
+          gh issue edit "$ISSUE_NUMBER" --add-label "sf-branch:$BRANCH_NAME" 2>/dev/null || echo "Could not add label (may already exist)"
+          echo "Added label sf-branch:$BRANCH_NAME to issue"
+
+          # Update the issue description to remove the "Approval sequence" section
+          # This uses the GitHub REST API to update the issue body in Markdown format
+          ISSUE_BODY_FILE="/tmp/issue_body_for_update.txt"
+
+          # Get current issue body
+          # Unset GITHUB_TOKEN since gh CLI is already authenticated via the GitHub token
+          unset GITHUB_TOKEN
+          CURRENT_BODY=$(gh issue view "$ISSUE_NUMBER" --json body --jq .body 2>/dev/null || echo "")
+
+          if [ -n "$CURRENT_BODY" ]; then
+            # Remove the "Approval sequence" section (## 3. OpenSpec Supersedure and Approval Sequence)
+            # This pattern matches from "## 3." to just before "## 4."
+            UPDATED_BODY=$(echo "$CURRENT_BODY" | sed '/^## 3\. OpenSpec Supersedure and Approval Sequence$/,/^## 4\./{ /^## 3\./!{ /^## 4\./!d; }; }')
+
+            # If the sed didn't work as expected, try a more explicit approach
+            if [ -z "$UPDATED_BODY" ] || [ "$UPDATED_BODY" = "$CURRENT_BODY" ]; then
+              # Alternative: remove lines 311-333 (the Approval sequence section)
+              # We need to handle this more carefully
+              UPDATED_BODY=$(echo "$CURRENT_BODY" | awk '
+                /^## 3\. OpenSpec Supersedure and Approval Sequence$/ { skip=1; next }
+                /^## 4\./ { skip=0 }
+                !skip { print }
+              ')
+            fi
+
+            # Update the issue with the modified body
+            # Use gh cli to update the issue (ensures proper Markdown handling)
+            # Unset GITHUB_TOKEN since gh CLI is already authenticated via the GitHub token
+          unset GITHUB_TOKEN
+          echo "$UPDATED_BODY" | gh issue edit "$ISSUE_NUMBER" --body -
+            echo "Updated issue #$ISSUE_NUMBER description to remove Approval sequence section"
+          else
+            echo "WARNING: Could not retrieve current issue body"
+          fi
+
+      - name: Update GitHub Project status to Ready
+        # Only run this step when in explore mode (not propose mode)
+        # Project status updates are only relevant when exploring open questions,
+        # not when proposing new changes based on sufficient requirements.
+        if: steps.check-proposals.outputs.has-proposals == 'true' && steps.determine-sufficiency.outputs.sufficient == 'false'
         # CRITICAL: continue-on-error is REQUIRED here because the GitHub Projects API
         # may return HTTP errors (403, 404, 422, 500) that are non-fatal to the
         # overall workflow. Without this, a single API error causes the entire
@@ -1006,6 +1085,21 @@ jobs:
 
           echo "Project ID: $PROJECT_ID"
 
+          # ADDITIONAL DEBUG: Show the project details to verify the project exists
+          echo "DEBUG: Fetching project details to verify project exists"
+          PROJECT_DETAILS=$(curl -s -w "\n%{http_code}" -H "Authorization: Bearer $GITHUB_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/projects/$PROJECT_ID")
+          PROJECT_DETAILS_HTTP=$(echo "$PROJECT_DETAILS" | tail -1)
+          PROJECT_DETAILS_BODY=$(echo "$PROJECT_DETAILS" | sed '$d')
+          echo "DEBUG: Project details HTTP status: $PROJECT_DETAILS_HTTP"
+          if [ "$PROJECT_DETAILS_HTTP" != "200" ]; then
+            echo "::warning::Project details API returned HTTP $PROJECT_DETAILS_HTTP"
+            echo "DEBUG: Project details response: $PROJECT_DETAILS_BODY"
+            echo "DEBUG: Skipping project status update - project may not exist or API endpoint changed"
+            exit 0
+          fi
+
           # Fetch project items - capture HTTP status code for debugging
           echo "DEBUG: Fetching project items for issue #$ISSUE_NUMBER"
           # ADDITIONAL DEBUG: Show the full API URL being called
@@ -1021,6 +1115,8 @@ jobs:
           if [ "$ITEMS_HTTP_CODE" != "200" ]; then
             echo "::warning::Items API returned HTTP $ITEMS_HTTP_CODE: $ITEMS_BODY"
             echo "DEBUG: Items response body: $ITEMS_BODY"
+            echo "DEBUG: This may be because the project does not have items for this issue, or the API endpoint has changed."
+            echo "DEBUG: Skipping project status update."
             exit 0
           fi
 
