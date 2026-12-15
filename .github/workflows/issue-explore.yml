@@ -1085,14 +1085,35 @@ jobs:
 
           echo "Project ID: $PROJECT_ID"
 
-          # ADDITIONAL DEBUG: Show the project details to verify the project exists
-          echo "DEBUG: Fetching project details to verify project exists"
+          # ADDITIONAL DEBUG: Show the full project URL and try alternative API endpoints
+          echo "DEBUG: Project URL from env: $PROJECT_URL"
+          echo "DEBUG: Trying REST API v3 endpoint: https://api.github.com/projects/$PROJECT_ID"
+          echo "DEBUG: Also trying GraphQL endpoint format for Projects Beta"
+
+          # Try to get project details using the REST API v3
+          # Note: GitHub Projects Beta (v4) may not be accessible via REST API v3
+          # This is a known limitation - the REST API v3 endpoint may return 404
+          # for Projects Beta while the GraphQL API would work
           PROJECT_DETAILS=$(curl -s -w "\n%{http_code}" -H "Authorization: Bearer $GITHUB_TOKEN" \
             -H "Accept: application/vnd.github+json" \
             "https://api.github.com/projects/$PROJECT_ID")
           PROJECT_DETAILS_HTTP=$(echo "$PROJECT_DETAILS" | tail -1)
           PROJECT_DETAILS_BODY=$(echo "$PROJECT_DETAILS" | sed '$d')
-          echo "DEBUG: Project details HTTP status: $PROJECT_DETAILS_HTTP"
+          echo "DEBUG: REST API v3 HTTP status: $PROJECT_DETAILS_HTTP"
+
+          # If REST API v3 returns 404, the project might be a Projects Beta (v4)
+          # which requires GraphQL API. We'll skip the status update in this case
+          # since we can't update it via REST API v3.
+          if [ "$PROJECT_DETAILS_HTTP" = "404" ]; then
+            echo "::warning::REST API v3 returned 404 for project $PROJECT_ID"
+            echo "DEBUG: This may be a GitHub Projects Beta (v4) which requires GraphQL API"
+            echo "DEBUG: Project status update skipped - REST API v3 cannot access this project type"
+            echo "================================================================"
+            echo "DEBUG: Update GitHub Project status to Ready step completed (skipped due to API limitation)"
+            echo "================================================================"
+            exit 0
+          fi
+
           if [ "$PROJECT_DETAILS_HTTP" != "200" ]; then
             echo "::warning::Project details API returned HTTP $PROJECT_DETAILS_HTTP"
             echo "DEBUG: Project details response: $PROJECT_DETAILS_BODY"
