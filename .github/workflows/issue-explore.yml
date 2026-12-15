@@ -1050,10 +1050,10 @@ jobs:
           fi
 
       - name: Update GitHub Project status to Ready
-        # Only run this step when in explore mode (not propose mode)
-        # Project status updates are only relevant when exploring open questions,
-        # not when proposing new changes based on sufficient requirements.
-        if: steps.check-proposals.outputs.has-proposals == 'true' && steps.determine-sufficiency.outputs.sufficient == 'false'
+        # Only run this step when proposal files are present
+        # This applies to both explore mode (exploring open questions) and
+        # propose mode (when requirements are sufficient to propose changes).
+        if: steps.check-proposals.outputs.has-proposals == 'true'
         # CRITICAL: continue-on-error is REQUIRED here because the GitHub Projects API
         # may return HTTP errors (403, 404, 422, 500) that are non-fatal to the
         # overall workflow. Without this, a single API error causes the entire
