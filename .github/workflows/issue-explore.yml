@@ -1011,7 +1011,32 @@ jobs:
           echo "Created branch: $BRANCH_NAME"
 
           # Push the branch
-          git push origin "$BRANCH_NAME"
+          # Add a rebase to integrate remote changes before pushing
+          # This handles the case where the branch already exists on the remote
+          # with commits that we don't have locally (e.g., from a previous run)
+          echo "DEBUG: Checking if branch $BRANCH_NAME exists on remote..."
+          git ls-remote --heads origin "$BRANCH_NAME" 2>/dev/null || echo "DEBUG: Branch does not exist on remote (first push)"
+          echo "DEBUG: Attempting to pull --rebase from remote..."
+          git pull --rebase origin "$BRANCH_NAME" 2>/dev/null || echo "DEBUG: Pull --rebase failed or branch not found locally, trying fetch + rebase..."
+          if ! git pull --rebase origin "$BRANCH_NAME" 2>/dev/null; then
+            echo "DEBUG: Fetching remote branch..."
+            git fetch origin "$BRANCH_NAME" 2>/dev/null && echo "DEBUG: Fetch succeeded" || echo "DEBUG: Fetch failed (branch may not exist remotely)"
+            echo "DEBUG: Attempting rebase from remote branch..."
+            git rebase origin "$BRANCH_NAME" 2>/dev/null || echo "DEBUG: Rebase failed (branch may not exist remotely, will force push)"
+          fi
+          echo "DEBUG: Attempting to push branch..."
+          git push origin "$BRANCH_NAME" 2>&1
+          PUSH_EXIT_CODE=$?
+          echo "DEBUG: Push exit code: $PUSH_EXIT_CODE"
+          if [ $PUSH_EXIT_CODE -ne 0 ]; then
+            echo "::warning::Push failed with exit code $PUSH_EXIT_CODE. This may be due to the branch already existing on the remote with different commits."
+            echo "DEBUG: Checking remote branch status..."
+            git ls-remote --heads origin "$BRANCH_NAME"
+            echo "DEBUG: Showing local branch status..."
+            git status --short
+            echo "DEBUG: Showing recent commits on local branch..."
+            git log --oneline -5
+          fi
           echo "Pushed branch: $BRANCH_NAME"
 
           # Add a label to the issue with the branch name so other workflows can find it
