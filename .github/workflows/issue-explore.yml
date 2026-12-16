@@ -14,7 +14,7 @@ permissions:
   contents: write
   issues: write
   pull-requests: write
-  repository-projects: read
+  repository-projects: write
 
 env:
   INFERENCE_BASEURL: ${{ vars.INFERENCE_BASEURL }}
