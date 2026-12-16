@@ -1091,142 +1091,60 @@ jobs:
 
           echo "Project ID: $PROJECT_ID"
 
-          # ADDITIONAL DEBUG: Show the full project URL and try alternative API endpoints
-          echo "DEBUG: Project URL from env: $PROJECT_URL"
-          echo "DEBUG: Trying REST API v3 endpoint: https://api.github.com/projects/$PROJECT_ID"
-          echo "DEBUG: Also trying GraphQL endpoint format for Projects Beta"
-
-          # Try to get project details using the REST API v3
-          # Note: GitHub Projects Beta (v4) may not be accessible via REST API v3
-          # This is a known limitation - the REST API v3 endpoint may return 404
-          # for Projects Beta while the GraphQL API would work
-          PROJECT_DETAILS=$(curl -s -w "\n%{http_code}" -H "Authorization: Bearer $GITHUB_TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/projects/$PROJECT_ID")
-          PROJECT_DETAILS_HTTP=$(echo "$PROJECT_DETAILS" | tail -1)
-          PROJECT_DETAILS_BODY=$(echo "$PROJECT_DETAILS" | sed '$d')
-          echo "DEBUG: REST API v3 HTTP status: $PROJECT_DETAILS_HTTP"
-
-          # If REST API v3 returns 404, the project might be a Projects Beta (v4)
-          # which requires GraphQL API. We'll skip the status update in this case
-          # since we can't update it via REST API v3.
-          if [ "$PROJECT_DETAILS_HTTP" = "404" ]; then
-            echo "::warning::REST API v3 returned 404 for project $PROJECT_ID"
-            echo "DEBUG: This may be a GitHub Projects Beta (v4) which requires GraphQL API"
-            echo "DEBUG: Project status update skipped - REST API v3 cannot access this project type"
-            echo "================================================================"
-            echo "DEBUG: Update GitHub Project status to Ready step completed (skipped due to API limitation)"
-            echo "================================================================"
-            exit 0
-          fi
-
-          if [ "$PROJECT_DETAILS_HTTP" != "200" ]; then
-            echo "::warning::Project details API returned HTTP $PROJECT_DETAILS_HTTP"
-            echo "DEBUG: Project details response: $PROJECT_DETAILS_BODY"
-            echo "DEBUG: Skipping project status update - project may not exist or API endpoint changed"
-            exit 0
-          fi
-
-          # Fetch project items - capture HTTP status code for debugging
-          echo "DEBUG: Fetching project items for issue #$ISSUE_NUMBER"
-          # ADDITIONAL DEBUG: Show the full API URL being called
-          API_URL="https://api.github.com/projects/$PROJECT_ID/items?query=issue:$ISSUE_NUMBER"
-          echo "DEBUG: API URL: $API_URL"
-          echo "DEBUG: PROJECT_ID: $PROJECT_ID"
-          ITEMS_RESPONSE=$(curl -s -w "\n%{http_code}" -H "Authorization: Bearer $GITHUB_TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/projects/$PROJECT_ID/items?query=issue:$ISSUE_NUMBER")
-          ITEMS_HTTP_CODE=$(echo "$ITEMS_RESPONSE" | tail -1)
-          ITEMS_BODY=$(echo "$ITEMS_RESPONSE" | sed '$d')
-          echo "DEBUG: Items API HTTP status: $ITEMS_HTTP_CODE"
-          if [ "$ITEMS_HTTP_CODE" != "200" ]; then
-            echo "::warning::Items API returned HTTP $ITEMS_HTTP_CODE: $ITEMS_BODY"
-            echo "DEBUG: Items response body: $ITEMS_BODY"
+          # Use gh project CLI to update the item status
+          # This handles both REST API v3 and GraphQL API v4 (Projects Beta) projects
+          echo "DEBUG: Using gh project CLI to update status"
+          
+          # First, list items to find the one for our issue
+          ITEMS_JSON=$(gh project item-list "$PROJECT_ID" --owner "aaronmcohen" --query "issue:$ISSUE_NUMBER" -o json 2>&1)
+          ITEMS_EXIT=$?
+          echo "DEBUG: Item list exit code: $ITEMS_EXIT"
+          
+          if [ $ITEMS_EXIT -ne 0 ]; then
+            echo "::warning::Failed to list project items: $ITEMS_JSON"
             echo "DEBUG: This may be because the project does not have items for this issue, or the API endpoint has changed."
             echo "DEBUG: Skipping project status update."
             exit 0
           fi
 
-          ITEM_ID=$(echo "$ITEMS_BODY" | grep -o '"id": [0-9]*' | head -1 | grep -o '[0-9]*')
+          # Check if any items were found
+          ITEM_COUNT=$(echo "$ITEMS_JSON" | jq length 2>/dev/null || echo "0")
+          echo "DEBUG: Found $ITEM_COUNT items for issue #$ISSUE_NUMBER"
 
-          if [ -z "$ITEM_ID" ]; then
-            echo "::warning::Could not find project item for issue #$ISSUE_NUMBER"
-            echo "DEBUG: Available items in response: $(echo "$ITEMS_BODY" | head -20)"
+          if [ "$ITEM_COUNT" -eq 0 ]; then
+            echo "::warning::No project item found for issue #$ISSUE_NUMBER"
+            echo "DEBUG: The issue may not be added to the project yet."
+            echo "DEBUG: Skipping project status update."
             exit 0
           fi
 
-          echo "Item ID: $ITEM_ID"
+          # Get the issue URL for the item-edit command
+          ISSUE_URL="https://github.com/aaronmcohen/rusty_lucene/issues/$ISSUE_NUMBER"
+          echo "DEBUG: Issue URL: $ISSUE_URL"
 
-          # Fetch field configuration
-          echo "DEBUG: Fetching project field configuration"
-          FIELD_CONFIG_RESPONSE=$(curl -s -w "\n%{http_code}" -H "Authorization: Bearer $GITHUB_TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/projects/$PROJECT_ID/fields")
-          FIELD_CONFIG_HTTP_CODE=$(echo "$FIELD_CONFIG_RESPONSE" | tail -1)
-          FIELD_CONFIG_BODY=$(echo "$FIELD_CONFIG_RESPONSE" | sed '$d')
-          echo "DEBUG: Fields API HTTP status: $FIELD_CONFIG_HTTP_CODE"
-          if [ "$FIELD_CONFIG_HTTP_CODE" != "200" ]; then
-            echo "::warning::Fields API returned HTTP $FIELD_CONFIG_HTTP_CODE: $FIELD_CONFIG_BODY"
+          # Edit the item's status field to "Ready"
+          # The gh project item-edit command handles the field lookup and option ID automatically
+          echo "DEBUG: Attempting to set status to 'Ready'"
+          EDIT_OUTPUT=$(gh project item-edit "$PROJECT_ID" --owner "aaronmcohen" \
+            --url "$ISSUE_URL" \
+            --field "Status" \
+            --value "Ready" 2>&1)
+          EDIT_EXIT=$?
+          echo "DEBUG: Edit exit code: $EDIT_EXIT"
+          echo "DEBUG: Edit output: $EDIT_OUTPUT"
+
+          if [ $EDIT_EXIT -ne 0 ]; then
+            echo "::warning::Failed to update project status: $EDIT_OUTPUT"
+            echo "DEBUG: The status field may not exist or have a 'Ready' option."
             exit 0
           fi
 
-          STATUS_FIELD_ID=$(echo "$FIELD_CONFIG_BODY" | grep -o '"id": "[^"]*"' | head -1 | cut -d'"' -f4)
-
-          if [ -z "$STATUS_FIELD_ID" ]; then
-            echo "::warning::Could not determine status field ID"
-            echo "DEBUG: Field config response: $FIELD_CONFIG_BODY"
-            exit 0
-          fi
-
-          echo "Status field ID: $STATUS_FIELD_ID"
-
-          # Fetch field options
-          echo "DEBUG: Fetching field options for status field"
-          FIELD_OPTIONS_RESPONSE=$(curl -s -w "\n%{http_code}" -H "Authorization: Bearer $GITHUB_TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/projects/$PROJECT_ID/fields/$STATUS_FIELD_ID")
-          FIELD_OPTIONS_HTTP_CODE=$(echo "$FIELD_OPTIONS_RESPONSE" | tail -1)
-          FIELD_OPTIONS_BODY=$(echo "$FIELD_OPTIONS_RESPONSE" | sed '$d')
-          echo "DEBUG: Field options API HTTP status: $FIELD_OPTIONS_HTTP_CODE"
-          if [ "$FIELD_OPTIONS_HTTP_CODE" != "200" ]; then
-            echo "::warning::Field options API returned HTTP $FIELD_OPTIONS_HTTP_CODE: $FIELD_OPTIONS_BODY"
-            exit 0
-          fi
-
-          READY_OPTION_ID=$(echo "$FIELD_OPTIONS_BODY" | grep -i "ready" | grep -o '"id": [0-9]*' | head -1 | grep -o '[0-9]*')
-
-          if [ -z "$READY_OPTION_ID" ]; then
-            echo "::warning::Could not find 'Ready' option ID"
-            echo "DEBUG: Field options response: $FIELD_OPTIONS_BODY"
-            exit 0
-          fi
-
-          echo "Ready option ID: $READY_OPTION_ID"
-
-          # PATCH the item to update status - capture response for debugging
-          echo "DEBUG: PATCHing item status"
-          PATCH_PAYLOAD="{\"field_id\": \"$STATUS_FIELD_ID\", \"value\": {\"option_id\": $READY_OPTION_ID}}"
-          echo "DEBUG: PATCH payload: $PATCH_PAYLOAD"
-          PATCH_RESPONSE=$(curl -s -w "\n%{http_code}" -X PATCH -H "Authorization: Bearer $GITHUB_TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            -H "Content-Type: application/json" \
-            -d "$PATCH_PAYLOAD" \
-            "https://api.github.com/projects/$PROJECT_ID/items/$ITEM_ID")
-          PATCH_HTTP_CODE=$(echo "$PATCH_RESPONSE" | tail -1)
-          PATCH_BODY=$(echo "$PATCH_RESPONSE" | sed '$d')
-          echo "DEBUG: PATCH API HTTP status: $PATCH_HTTP_CODE"
-          echo "DEBUG: PATCH response body: $PATCH_BODY"
-
-          if [ "$PATCH_HTTP_CODE" != "200" ] && [ "$PATCH_HTTP_CODE" != "201" ]; then
-            echo "::warning::PATCH API returned HTTP $PATCH_HTTP_CODE: $PATCH_BODY"
-            echo "DEBUG: Failed to update project status via API"
-            exit 0
-          fi
-
-          echo "✓ Updated project status to 'Ready' (HTTP $PATCH_HTTP_CODE)"
+          echo "✓ Updated project status to 'Ready' (HTTP $EDIT_EXIT)"
           echo "================================================================"
           echo "DEBUG: Update GitHub Project status to Ready step completed successfully"
           echo "================================================================"
+
+
 
       - name: Summary
         run: |
