@@ -1167,10 +1167,17 @@ jobs:
           echo "DEBUG: Using gh project CLI to update status"
           
           # First, list items to find the one for our issue
-          ITEMS_JSON=$(gh project item-list "$PROJECT_ID" --owner "aaronmcohen" --query "issue:$ISSUE_NUMBER" -o json 2>&1)
+          # FIX: Use --format json instead of -o json (gh CLI does not support -o flag)
+          ITEMS_JSON=$(gh project item-list "$PROJECT_ID" --owner "aaronmcohen" --query "issue:$ISSUE_NUMBER" --format json 2>&1)
           ITEMS_EXIT=$?
           echo "DEBUG: Item list exit code: $ITEMS_EXIT"
-          
+
+          # ADDITIONAL DEBUG: Show the raw output (both stdout and stderr) from gh project item-list
+          # This helps diagnose API errors, authentication issues, and project configuration problems
+          echo "DEBUG: Raw gh project item-list output:"
+          echo "$ITEMS_JSON"
+          echo ""
+
           if [ $ITEMS_EXIT -ne 0 ]; then
             echo "::warning::Failed to list project items: $ITEMS_JSON"
             echo "DEBUG: This may be because the project does not have items for this issue, or the API endpoint has changed."
@@ -1196,13 +1203,20 @@ jobs:
           # Edit the item's status field to "Ready"
           # The gh project item-edit command handles the field lookup and option ID automatically
           echo "DEBUG: Attempting to set status to 'Ready'"
+          # FIX: Add --format json for consistent JSON output parsing
           EDIT_OUTPUT=$(gh project item-edit "$PROJECT_ID" --owner "aaronmcohen" \
             --url "$ISSUE_URL" \
             --field "Status" \
-            --value "Ready" 2>&1)
+            --value "Ready" \
+            --format json 2>&1)
           EDIT_EXIT=$?
           echo "DEBUG: Edit exit code: $EDIT_EXIT"
-          echo "DEBUG: Edit output: $EDIT_OUTPUT"
+          
+          # ADDITIONAL DEBUG: Show the raw output (both stdout and stderr) from gh project item-edit
+          # This helps diagnose API errors, authentication issues, and field configuration problems
+          echo "DEBUG: Raw gh project item-edit output:"
+          echo "$EDIT_OUTPUT"
+          echo ""
 
           if [ $EDIT_EXIT -ne 0 ]; then
             echo "::warning::Failed to update project status: $EDIT_OUTPUT"
