@@ -58,13 +58,34 @@ jobs:
         id: determine-branch
         shell: bash
         run: |
+          set -o pipefail
+          set +e
+
           ISSUE_NUMBER="${{ steps.issue.outputs.issue-number }}"
+
+          echo "=== DEBUG: Determine branch from issue label ==="
+          echo "Issue Number: $ISSUE_NUMBER"
 
           # Get issue labels
           # Unset GITHUB_TOKEN since gh CLI is already authenticated via the GitHub token.
           # Having GITHUB_TOKEN set as an env var can interfere with gh CLI authentication.
+          # We use GH_TOKEN explicitly to ensure gh CLI can authenticate.
           unset GITHUB_TOKEN
-          LABELS=$(gh issue view "$ISSUE_NUMBER" --json labels --jq '.labels[].name' 2>/dev/null || echo "[]")
+          export GH_TOKEN="${{ secrets.GITHUB_TOKEN }}"
+
+          echo "DEBUG: Attempting 'gh issue view' for issue #$ISSUE_NUMBER"
+          LABELS_OUTPUT=$(gh issue view "$ISSUE_NUMBER" --json labels --jq '.labels[].name' 2>&1)
+          GH_EXIT_CODE=$?
+
+          echo "DEBUG: gh exit code: $GH_EXIT_CODE"
+          echo "DEBUG: gh output (first 500 chars): $(echo "$LABELS_OUTPUT" | head -c 500)"
+
+          if [ $GH_EXIT_CODE -ne 0 ] || [ -z "$LABELS_OUTPUT" ]; then
+            echo "DEBUG: gh issue view failed or returned empty, using empty labels"
+            LABELS="[]"
+          else
+            LABELS="$LABELS_OUTPUT"
+          fi
 
           # Look for sf-branch label
           BRANCH_NAME=$(echo "$LABELS" | grep -o 'sf-branch:[^"]*' | cut -d: -f2 | tr -d '"')
