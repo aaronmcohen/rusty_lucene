@@ -339,10 +339,36 @@ jobs:
           echo "Debug: PROJECT_ID = $PROJECT_ID"
           
           if [ -z "$PROJECT_ID" ]; then
-            echo "::warning::Could not extract project ID"
+            echo "::warning::Could not extract project ID from URL: $PROJECT_URL"
+            echo "Skipping GitHub Project status update - project URL may be invalid"
             exit 0
           fi
           
+          # Check if the project exists (GitHub Projects Classic is deprecated)
+          echo "Debug: Checking if project $PROJECT_ID exists..."
+          PROJECT_RESPONSE=$(curl -s -o /dev/null -w "%{http_code}" \
+            -H "Authorization: Bearer $GITHUB_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/projects/$PROJECT_ID")
+          echo "Debug: Project existence check HTTP status: $PROJECT_RESPONSE"
+          
+          if [ "$PROJECT_RESPONSE" = "404" ]; then
+            echo "::warning::GitHub Project with ID $PROJECT_ID not found (HTTP 404)."
+            echo "This may be because:"
+            echo "  1. The project was deleted"
+            echo "  2. GitHub Projects (classic) API is deprecated and projects may have been migrated"
+            echo "  3. The RUSTY_LUCENE_PROJECT_URL environment variable is outdated"
+            echo "Skipping GitHub Project status update - this is a non-critical feature."
+            exit 0
+          fi
+          
+          if [ "$PROJECT_RESPONSE" != "200" ]; then
+            echo "::warning::Unexpected HTTP status $PROJECT_RESPONSE when checking project existence"
+            echo "Skipping GitHub Project status update due to unexpected API response"
+            exit 0
+          fi
+          
+          echo "Debug: Project exists, proceeding with item lookup..."
           echo "Debug: Fetching project items for issue #$ISSUE_NUMBER"
           ITEMS=$(curl -s -H "Authorization: Bearer $GITHUB_TOKEN" \
             -H "Accept: application/vnd.github+json" \
@@ -353,7 +379,9 @@ jobs:
           echo "Debug: ITEM_ID = $ITEM_ID"
           
           if [ -z "$ITEM_ID" ]; then
-            echo "::warning::Could not find project item for issue #$ISSUE_NUMBER"
+            echo "::warning::Could not find project item for issue #$ISSUE_NUMBER (HTTP 404 - item may not exist in project)"
+            echo "This is expected if the issue has not been added to the project yet."
+            echo "Skipping GitHub Project status update - this is a non-critical feature."
             exit 0
           fi
           
@@ -367,7 +395,8 @@ jobs:
           echo "Debug: STATUS_FIELD_ID = $STATUS_FIELD_ID"
           
           if [ -z "$STATUS_FIELD_ID" ]; then
-            echo "::warning::Could not determine status field ID"
+            echo "::warning::Could not determine status field ID from field config"
+            echo "Project fields may have changed. Skipping status update."
             exit 0
           fi
           
@@ -381,16 +410,30 @@ jobs:
           echo "Debug: IN_REVIEW_OPTION_ID = $IN_REVIEW_OPTION_ID"
           
           if [ -z "$IN_REVIEW_OPTION_ID" ]; then
-            echo "::warning::Could not find 'In Review' option ID"
+            echo "::warning::Could not find 'In Review' option ID in field options"
+            echo "Available field options may have changed. Skipping status update."
             exit 0
           fi
           
           echo "Debug: Updating project item $ITEM_ID with status field $STATUS_FIELD_ID"
-          curl -s -X PATCH -H "Authorization: Bearer $GITHUB_TOKEN" \
+          UPDATE_RESPONSE=$(curl -s -w "\n%{http_code}" -X PATCH \
+            -H "Authorization: Bearer $GITHUB_TOKEN" \
             -H "Accept: application/vnd.github+json" \
             -H "Content-Type: application/json" \
             -d "{\"field_id\": \"$STATUS_FIELD_ID\", \"value\": {\"option_id\": $IN_REVIEW_OPTION_ID}}" \
-            "https://api.github.com/projects/$PROJECT_ID/items/$ITEM_ID"
+            "https://api.github.com/projects/$PROJECT_ID/items/$ITEM_ID")
+          
+          UPDATE_HTTP_CODE=$(echo "$UPDATE_RESPONSE" | tail -1)
+          UPDATE_BODY=$(echo "$UPDATE_RESPONSE" | head -n -1)
+          echo "Debug: Update response HTTP code: $UPDATE_HTTP_CODE"
+          echo "Debug: Update response body: $UPDATE_BODY"
+          
+          if [ "$UPDATE_HTTP_CODE" != "200" ] && [ "$UPDATE_HTTP_CODE" != "201" ]; then
+            echo "::warning::Failed to update project item (HTTP $UPDATE_HTTP_CODE)"
+            echo "This may be due to permission issues or API changes."
+            echo "Skipping GitHub Project status update - this is a non-critical feature."
+            exit 0
+          fi
           
           echo "✓ Updated project status to 'In Review'"
 
