@@ -259,7 +259,7 @@ jobs:
           # Install make-ls for Makefiles
           if ! command -v make-ls &> /dev/null; then
             echo "Installing make-ls..."
-            npm install -g make-ls
+            if npm view make-ls version >\/dev\/null 2>\&1; then npm install -g make-ls; else echo "::warning::make-ls package not found on npm, skipping installation"; echo "make-ls: not found (optional dependency)"; exit 0; fi
           fi
           echo "make-ls: $(make-ls --version 2>/dev/null || echo 'not found')"
           
