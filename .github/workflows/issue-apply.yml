@@ -39,6 +39,20 @@ jobs:
           persist-credentials: true
           submodules: recursive
 
+      - name: Determine issue number
+        id: issue
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            ISSUE_NUMBER="${{ github.event.inputs.issue-number }}"
+          else
+            ISSUE_NUMBER="${{ github.event.issue.number }}"
+          fi
+          if [ -z "$ISSUE_NUMBER" ]; then
+            echo "::error::Could not determine issue number"
+            exit 1
+          fi
+          echo "issue-number=$ISSUE_NUMBER" >> $GITHUB_OUTPUT
+
       - name: Determine branch from issue label
         id: determine-branch
         shell: bash
@@ -46,8 +60,7 @@ jobs:
           ISSUE_NUMBER="${{ steps.issue.outputs.issue-number }}"
 
           # Get issue labels
-          # Unset GITHUB_TOKEN since gh CLI is already authenticated via the GitHub token
-          unset GITHUB_TOKEN
+          # The gh CLI is authenticated via GITHUB_TOKEN automatically in GitHub Actions
           LABELS=$(gh issue view "$ISSUE_NUMBER" --json labels --jq '.labels[].name' 2>/dev/null || echo "[]")
 
           # Look for sf-branch label
@@ -88,20 +101,6 @@ jobs:
           fi
           echo "✓ Inference service configuration validated"
 
-      - name: Determine issue number
-        id: issue
-        run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            ISSUE_NUMBER="${{ github.event.inputs.issue-number }}"
-          else
-            ISSUE_NUMBER="${{ github.event.issue.number }}"
-          fi
-          if [ -z "$ISSUE_NUMBER" ]; then
-            echo "::error::Could not determine issue number"
-            exit 1
-          fi
-          echo "issue-number=$ISSUE_NUMBER" >> $GITHUB_OUTPUT
-
       - name: Get issue details
         id: issue-details
         uses: actions/github-script@v7
@@ -120,11 +119,8 @@ jobs:
             core.setOutput('url', issue.data.html_url);
             core.setOutput('assignee', issue.data.assignee?.login || '');
 
-            const hasInProgress = issue.data.labels.some(l => l.name.toLowerCase().includes('in progress'));
-            const hasReadyLabel = issue.data.labels.some(l => l.name.toLowerCase().includes('ready'));
-
-            // Check GitHub Project item status for "ready" / "in progress"
-            // Issue #3 may be in "ready" status in the project without any labels
+            // Use GitHub Project status as the primary mechanism for determining readiness
+            // Fall back to labels only if project status is unknown
             let projectStatus = 'unknown';
             try {
               const projectUrl = "${{ env.RUSTY_LUCENE_PROJECT_URL }}";
@@ -151,15 +147,22 @@ jobs:
               core.info(`Could not fetch project status: ${e.message}`);
             }
 
-            const isReady = hasReadyLabel || projectStatus === 'ready' || hasInProgress;
-            core.setOutput('is-in-progress', hasInProgress ? 'true' : 'false');
+            // Primary: project status determines readiness
+            // Fallback: labels are used only when project status is unknown
+            const isInProgress = projectStatus === 'in progress' || 
+                                  (projectStatus === 'unknown' && issue.data.labels.some(l => l.name.toLowerCase().includes('in progress')));
+            const isReady = projectStatus === 'ready' || 
+                            (projectStatus === 'unknown' && issue.data.labels.some(l => l.name.toLowerCase().includes('ready')));
+
+            core.setOutput('is-in-progress', isInProgress ? 'true' : 'false');
             core.setOutput('is-ready', isReady ? 'true' : 'false');
             core.setOutput('project-status', projectStatus);
 
       - name: Check if issue is in progress or ready
         if: steps.issue-details.outputs.is-in-progress != 'true' && steps.issue-details.outputs.is-ready != 'true'
         run: |
-          echo "::notice::Issue is not labeled 'in progress' or 'ready'. Skipping apply-change workflow."
+          PROJECT_STATUS="${{ steps.issue-details.outputs.project-status }}"
+          echo "::notice::Issue is not in 'In Progress' or 'Ready' status (project status: $PROJECT_STATUS). Skipping apply-change workflow."
           exit 0
 
       - name: Setup OpenCode for Red Hat OpenShift AI
