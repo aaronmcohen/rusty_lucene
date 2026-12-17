@@ -75,20 +75,25 @@ jobs:
 
           echo "Debug: Getting labels for issue #$ISSUE_NUMBER"
           echo "Debug: GITHUB_TOKEN is set: $([ -n "$GITHUB_TOKEN" ] && echo 'yes' || echo 'no')"
-          
+
           # Get issue labels - GITHUB_TOKEN is needed for gh CLI authentication
-          LABELS=$(gh issue view "$ISSUE_NUMBER" --json labels --jq '.labels[].name' 2>&1)
+          # Use --json to get raw JSON output, then process with jq
+          LABELS_JSON=$(gh issue view "$ISSUE_NUMBER" --json labels 2>&1)
           GH_EXIT_CODE=$?
-          
+
           echo "Debug: gh issue view exit code = $GH_EXIT_CODE"
-          echo "Debug: gh issue view output = $LABELS"
-          
+          echo "Debug: gh issue view output = $LABELS_JSON"
+
           if [ $GH_EXIT_CODE -ne 0 ]; then
-            echo "::warning::Failed to get issue labels: $LABELS"
+            echo "::warning::Failed to get issue labels: $LABELS_JSON"
             LABELS="[]"
-          elif [ -z "$LABELS" ]; then
-            echo "Debug: No labels found on issue"
-            LABELS="[]"
+          else
+            # Extract label names from JSON
+            LABELS=$(echo "$LABELS_JSON" | jq -r '.labels[].name // empty' 2>/dev/null || echo "")
+            if [ -z "$LABELS" ]; then
+              echo "Debug: No labels found on issue"
+              LABELS="[]"
+            fi
           fi
 
           # Look for sf-branch label
