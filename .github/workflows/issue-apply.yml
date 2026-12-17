@@ -315,16 +315,28 @@ jobs:
           
           echo "Apply complete"
 
+      - name: Debug Dispatch Inputs
+        if: always()
+        shell: bash
+        run: |
+          echo "=== Debug: Dispatch Inputs ==="
+          echo "Workflow: issue-sync-archive.yml"
+          echo "Ref: ${{ github.ref }}"
+          echo "Issue Number: ${{ steps.issue.outputs.issue-number }}"
+          echo "Change Name: ${{ steps.find-change.outputs.change-name }}"
+          echo "================================"
+
       - name: Dispatch Sync Archive Workflow
         if: always()
-        uses: peter-evans/workflow-dispatch@v3
+        uses: step-security/workflow-dispatch@v1
         with:
-          repository: ${{ github.repository }}
           workflow: issue-sync-archive.yml
           ref: ${{ github.ref }}
           inputs: |
-            issue-number: ${{ steps.issue.outputs.issue-number }}
-            change-name: ${{ steps.find-change.outputs.change-name }}
+            {
+              "issue-number": "${{ steps.issue.outputs.issue-number }}",
+              "change-name": "${{ steps.find-change.outputs.change-name }}"
+            }
 
       - name: Update GitHub Project status to In Review
         if: always()
