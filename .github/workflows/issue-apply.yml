@@ -284,7 +284,7 @@ jobs:
 
       - name: Dispatch Sync Archive Workflow
         if: always()
-        uses: peter-evans/workflow-dispatch@v3
+        uses: step-security/workflow-dispatch@v1
         with:
           repository: ${{ github.repository }}
           workflow: issue-sync-archive.yml
