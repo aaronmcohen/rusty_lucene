@@ -217,9 +217,22 @@ jobs:
           if ! command -v jdtls &> /dev/null; then
             echo "Installing jdtls..."
             mkdir -p $HOME/.local/share/jdtls
-            # Download and extract jdtls (using a recent stable version)
+            # Download and extract jdtls (using Eclipse download URL)
             JDTLS_VERSION="0.24.1"
-            curl -sL "https://github.com/eclipse-jdt/ls/releases/download/$JDTLS_VERSION/jdtls-$JDTLS_VERSION-linux.gtk.x86_64.tar.gz" | tar -xz -C $HOME/.local/share/jdtls --strip-components=1
+            # Try Eclipse download URL first
+            DOWNLOAD_URL="https://www.eclipse.org/downloads/download.php?file=/jdtls/$JDTLS_VERSION/jdtls-$JDTLS_VERSION-linux.gtk.x86_64.tar.gz"
+            echo "Attempting download from: $DOWNLOAD_URL"
+            if ! curl -sL --fail -o /tmp/jdtls.tar.gz "$DOWNLOAD_URL"; then
+              echo "::warning::Eclipse download failed, trying GitHub releases..."
+              DOWNLOAD_URL="https://github.com/eclipse-jdt/ls/releases/download/$JDTLS_VERSION/jdtls-$JDTLS_VERSION-linux.gtk.x86_64.tar.gz"
+              echo "Attempting download from: $DOWNLOAD_URL"
+              if ! curl -sL --fail -o /tmp/jdtls.tar.gz "$DOWNLOAD_URL"; then
+                echo "::warning::Download failed from both sources. jdtls installation skipped."
+                echo "jdtls: not found"
+                exit 0
+              fi
+            fi
+            tar -xz -C $HOME/.local/share/jdtls --strip-components=1 -f /tmp/jdtls.tar.gz
           fi
           echo "jdtls: $(jdtls --version 2>/dev/null || echo 'not found')"
           
