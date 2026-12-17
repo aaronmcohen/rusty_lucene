@@ -222,17 +222,14 @@ jobs:
             # Try Eclipse download URL first
             DOWNLOAD_URL="https://www.eclipse.org/downloads/download.php?file=/jdtls/$JDTLS_VERSION/jdtls-$JDTLS_VERSION-linux.gtk.x86_64.tar.gz"
             echo "Attempting download from: $DOWNLOAD_URL"
-            if ! curl -sL --fail -o /tmp/jdtls.tar.gz "$DOWNLOAD_URL"; then
-              echo "::warning::Eclipse download failed, trying GitHub releases..."
-              DOWNLOAD_URL="https://github.com/eclipse-jdt/ls/releases/download/$JDTLS_VERSION/jdtls-$JDTLS_VERSION-linux.gtk.x86_64.tar.gz"
-              echo "Attempting download from: $DOWNLOAD_URL"
-              if ! curl -sL --fail -o /tmp/jdtls.tar.gz "$DOWNLOAD_URL"; then
-                echo "::warning::Download failed from both sources. jdtls installation skipped."
-                echo "jdtls: not found"
-                exit 0
-              fi
+            if curl -sL --fail -o /tmp/jdtls.tar.gz "$DOWNLOAD_URL"; then
+              echo "Download successful, extracting..."
+              tar -xz -C $HOME/.local/share/jdtls --strip-components=1 -f /tmp/jdtls.tar.gz
+            else
+              echo "::warning::jdtls download failed from Eclipse. This is optional for the workflow."
+              echo "jdtls: not found (optional dependency)"
+              # Don't exit here - jdtls is optional for the workflow
             fi
-            tar -xz -C $HOME/.local/share/jdtls --strip-components=1 -f /tmp/jdtls.tar.gz
           fi
           echo "jdtls: $(jdtls --version 2>/dev/null || echo 'not found')"
           
