@@ -246,7 +246,17 @@ jobs:
             mkdir -p $HOME/.local/share/jdtls
             # Download and extract jdtls (using a recent stable version)
             JDTLS_VERSION="0.24.1"
-            curl -sL "https://github.com/eclipse-jdt/ls/releases/download/$JDTLS_VERSION/jdtls-$JDTLS_VERSION-linux.gtk.x86_64.tar.gz" | tar -xz -C $HOME/.local/share/jdtls --strip-components=1
+            JDTLS_URL="https://github.com/eclipse-jdtls/eclipse.jdt.ls/releases/download/$JDTLS_VERSION/jdtls-$JDTLS_VERSION-linux.gtk.x86_64.tar.gz"
+            echo "Attempting to download jdtls from: $JDTLS_URL"
+            if curl -sL --fail "$JDTLS_URL" -o /tmp/jdtls.tar.gz 2>&1; then
+              echo "Download successful, extracting..."
+              tar -xz -f /tmp/jdtls.tar.gz -C $HOME/.local/share/jdtls --strip-components=1
+              rm -f /tmp/jdtls.tar.gz
+              echo "jdtls installed successfully"
+            else
+              echo "::warning::Failed to download jdtls from $JDTLS_URL. This is optional for the workflow."
+              echo "jdtls: not found (optional dependency)"
+            fi
           fi
           echo "jdtls: $(jdtls --version 2>/dev/null || echo 'not found')"
           
