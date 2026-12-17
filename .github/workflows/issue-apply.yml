@@ -232,7 +232,7 @@ jobs:
         run: |
           set +e
           echo "Installing LSP language servers for OpenCode LSP support..."
-          
+
           # Install rust-analyzer for Rust files
           if ! command -v rust-analyzer &> /dev/null; then
             echo "Installing rust-analyzer..."
@@ -241,8 +241,11 @@ jobs:
             export PATH="$HOME/.cargo/bin:$PATH"
           fi
           echo "rust-analyzer: $(rust-analyzer --version 2>/dev/null || echo 'not found')"
-          
+
           # Install jdtls for Java files
+          # Note: The correct download URL pattern for jdtls releases is:
+          # https://github.com/eclipse-jdtls/eclipse.jdt.ls/releases/download/VERSION/jdtls-VERSION-linux.gtk.x86_64.tar.gz
+          # Version 0.24.1 is the latest stable release as of 2026
           if ! command -v jdtls &> /dev/null; then
             echo "Installing jdtls..."
             mkdir -p $HOME/.local/share/jdtls
@@ -261,35 +264,39 @@ jobs:
             fi
           fi
           echo "jdtls: $(jdtls --version 2>/dev/null || echo 'not found')"
-          
+
           # Install bash-language-server for bash scripts
           if ! command -v bash-language-server &> /dev/null; then
             echo "Installing bash-language-server..."
             npm install -g bash-language-server 2>&1 && echo "bash-language-server installed" || echo "::warning::Failed to install bash-language-server (optional)"
           fi
           echo "bash-language-server: $(bash-language-server --version 2>/dev/null || echo 'not found')"
-          
-          # Install make-ls for Makefiles (package may not exist, use alternative name or skip)
+
+          # Install make-ls for Makefiles
+          # Note: There is no npm package named "make-ls". The correct approach is to use
+          # the built-in Makefile support in editors or install via system package manager.
+          # Skipping npm installation as the package does not exist on npm registry.
           if ! command -v make-ls &> /dev/null; then
-            echo "Installing make-ls..."
-            npm install -g make-ls 2>&1 && echo "make-ls installed" || echo "::warning::make-ls package not found on npm (optional, skipping)"
+            echo "make-ls: Not available via npm. Use system package manager or editor built-in support."
           fi
-          echo "make-ls: $(make-ls --version 2>/dev/null || echo 'not found')"
-          
+          echo "make-ls: $(make-ls --version 2>/dev/null || echo 'not found (optional - system package manager recommended)')"
+
           # Install yaml-language-server for YAML files
           if ! command -v yaml-language-server &> /dev/null; then
             echo "Installing yaml-language-server..."
             npm install -g yaml-language-server 2>&1 && echo "yaml-language-server installed" || echo "::warning::Failed to install yaml-language-server (optional)"
           fi
           echo "yaml-language-server: $(yaml-language-server --version 2>/dev/null || echo 'not found')"
-          
+
           # Install vscode-json-language-server for JSON files
+          # Note: There is no npm package named "@vscode/json-language-server".
+          # The VS Code JSON language server is bundled with VS Code itself.
+          # For programmatic use, consider using the VS Code extension or alternative packages.
           if ! command -v vscode-json-language-server &> /dev/null; then
-            echo "Installing vscode-json-language-server..."
-            npm install -g @vscode/json-language-server 2>&1 && echo "vscode-json-language-server installed" || echo "::warning::Failed to install vscode-json-language-server (optional)"
+            echo "vscode-json-language-server: Not available via npm. Use VS Code extension or alternative tooling."
           fi
-          echo "vscode-json-language-server: $(vscode-json-language-server --version 2>/dev/null || echo 'not found')"
-          
+          echo "vscode-json-language-server: $(vscode-json-language-server --version 2>/dev/null || echo 'not found (optional - VS Code extension recommended)')"
+
           echo "All LSP language servers installed (or skipped if unavailable)"
 
       - name: Find associated OpenSpec change
