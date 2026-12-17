@@ -121,12 +121,14 @@ jobs:
             core.setOutput('assignee', issue.data.assignee?.login || '');
 
             const hasInProgress = issue.data.labels.some(l => l.name.toLowerCase().includes('in progress'));
+            const hasReady = issue.data.labels.some(l => l.name.toLowerCase().includes('ready'));
             core.setOutput('is-in-progress', hasInProgress ? 'true' : 'false');
+            core.setOutput('is-ready', hasReady ? 'true' : 'false');
 
-      - name: Check if issue is in progress
-        if: steps.issue-details.outputs.is-in-progress != 'true'
+      - name: Check if issue is in progress or ready
+        if: steps.issue-details.outputs.is-in-progress != 'true' && steps.issue-details.outputs.is-ready != 'true'
         run: |
-          echo "::notice::Issue is not labeled 'in progress'. Skipping apply-change workflow."
+          echo "::notice::Issue is not labeled 'in progress' or 'ready'. Skipping apply-change workflow."
           exit 0
 
       - name: Setup OpenCode for Red Hat OpenShift AI
