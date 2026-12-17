@@ -290,8 +290,10 @@ jobs:
           workflow: issue-sync-archive.yml
           ref: ${{ github.ref }}
           inputs: |
-            issue-number: ${{ steps.issue.outputs.issue-number }}
-            change-name: ${{ steps.find-change.outputs.change-name }}
+            {
+              "issue-number": "${{ steps.issue.outputs.issue-number }}",
+              "change-name": "${{ steps.find-change.outputs.change-name }}"
+            }
 
       - name: Update GitHub Project status to In Review
         if: always()
