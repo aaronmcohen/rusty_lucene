@@ -230,6 +230,7 @@ jobs:
         shell: bash
         continue-on-error: true
         run: |
+          set +e
           echo "Installing LSP language servers for OpenCode LSP support..."
           
           # Install rust-analyzer for Rust files
@@ -264,28 +265,28 @@ jobs:
           # Install bash-language-server for bash scripts
           if ! command -v bash-language-server &> /dev/null; then
             echo "Installing bash-language-server..."
-            npm install -g bash-language-server 2>&1 || echo "::warning::Failed to install bash-language-server"
+            npm install -g bash-language-server 2>&1 && echo "bash-language-server installed" || echo "::warning::Failed to install bash-language-server (optional)"
           fi
           echo "bash-language-server: $(bash-language-server --version 2>/dev/null || echo 'not found')"
           
-          # Install make-ls for Makefiles
+          # Install make-ls for Makefiles (package may not exist, use alternative name or skip)
           if ! command -v make-ls &> /dev/null; then
             echo "Installing make-ls..."
-            npm install -g make-ls 2>&1 || echo "::warning::Failed to install make-ls"
+            npm install -g make-ls 2>&1 && echo "make-ls installed" || echo "::warning::make-ls package not found on npm (optional, skipping)"
           fi
           echo "make-ls: $(make-ls --version 2>/dev/null || echo 'not found')"
           
           # Install yaml-language-server for YAML files
           if ! command -v yaml-language-server &> /dev/null; then
             echo "Installing yaml-language-server..."
-            npm install -g yaml-language-server 2>&1 || echo "::warning::Failed to install yaml-language-server"
+            npm install -g yaml-language-server 2>&1 && echo "yaml-language-server installed" || echo "::warning::Failed to install yaml-language-server (optional)"
           fi
           echo "yaml-language-server: $(yaml-language-server --version 2>/dev/null || echo 'not found')"
           
           # Install vscode-json-language-server for JSON files
           if ! command -v vscode-json-language-server &> /dev/null; then
             echo "Installing vscode-json-language-server..."
-            npm install -g @vscode/json-language-server 2>&1 || echo "::warning::Failed to install vscode-json-language-server"
+            npm install -g @vscode/json-language-server 2>&1 && echo "vscode-json-language-server installed" || echo "::warning::Failed to install vscode-json-language-server (optional)"
           fi
           echo "vscode-json-language-server: $(vscode-json-language-server --version 2>/dev/null || echo 'not found')"
           
