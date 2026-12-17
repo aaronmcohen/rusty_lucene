@@ -15,7 +15,9 @@ on:
         type: string
 
 permissions:
+  actions: write
   contents: write
+  id-token: write
   issues: write
   pull-requests: write
 
@@ -42,11 +44,21 @@ jobs:
       - name: Determine issue number
         id: issue
         run: |
+          echo "Debug: github.event_name = ${{ github.event_name }}"
+          echo "Debug: github.event.inputs.issue-number = ${{ github.event.inputs.issue-number }}"
+          echo "Debug: github.event.issue.number = ${{ github.event.issue.number }}"
+          
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             ISSUE_NUMBER="${{ github.event.inputs.issue-number }}"
+            echo "Debug: Using workflow_dispatch path, ISSUE_NUMBER = '$ISSUE_NUMBER'"
           else
             ISSUE_NUMBER="${{ github.event.issue.number }}"
+            echo "Debug: Using issues event path, ISSUE_NUMBER = '$ISSUE_NUMBER'"
           fi
+          
+          # Debug: show the resolved value
+          echo "Debug: Final ISSUE_NUMBER value = '$ISSUE_NUMBER'"
+          
           if [ -z "$ISSUE_NUMBER" ]; then
             echo "::error::Could not determine issue number"
             exit 1
@@ -59,10 +71,20 @@ jobs:
         run: |
           ISSUE_NUMBER="${{ steps.issue.outputs.issue-number }}"
 
-          # Get issue labels
-          # Unset GITHUB_TOKEN since gh CLI is already authenticated via the GitHub token
-          unset GITHUB_TOKEN
-          LABELS=$(gh issue view "$ISSUE_NUMBER" --json labels --jq '.labels[].name' 2>/dev/null || echo "[]")
+          echo "Debug: Getting labels for issue #$ISSUE_NUMBER"
+          echo "Debug: GITHUB_TOKEN is set: $([ -n "$GITHUB_TOKEN" ] && echo 'yes' || echo 'no')"
+          
+          # Get issue labels - GITHUB_TOKEN is needed for gh CLI authentication
+          LABELS=$(gh issue view "$ISSUE_NUMBER" --json labels --jq '.labels[].name' 2>&1)
+          GH_EXIT_CODE=$?
+          
+          echo "Debug: gh issue view exit code = $GH_EXIT_CODE"
+          echo "Debug: gh issue view output = $LABELS"
+          
+          if [ $GH_EXIT_CODE -ne 0 ]; then
+            echo "::warning::Failed to get issue labels: $LABELS"
+            LABELS="[]"
+          fi
 
           # Look for sf-branch label
           BRANCH_NAME=$(echo "$LABELS" | grep -o 'sf-branch:[^"]*' | cut -d: -f2 | tr -d '"')
@@ -303,49 +325,62 @@ jobs:
         run: |
           ISSUE_NUMBER="${{ steps.issue.outputs.issue-number }}"
           
+          echo "Debug: GITHUB_TOKEN length = ${#GITHUB_TOKEN}"
           echo "Updating GitHub Project status to 'In Review' for Issue #$ISSUE_NUMBER"
           
           PROJECT_URL="${{ env.RUSTY_LUCENE_PROJECT_URL }}"
+          echo "Debug: PROJECT_URL = $PROJECT_URL"
           PROJECT_ID=$(echo "$PROJECT_URL" | sed -n 's#.*/projects/\([0-9]*\)/.*#\1#p')
+          echo "Debug: PROJECT_ID = $PROJECT_ID"
           
           if [ -z "$PROJECT_ID" ]; then
             echo "::warning::Could not extract project ID"
             exit 0
           fi
           
+          echo "Debug: Fetching project items for issue #$ISSUE_NUMBER"
           ITEMS=$(curl -s -H "Authorization: Bearer $GITHUB_TOKEN" \
             -H "Accept: application/vnd.github+json" \
             "https://api.github.com/projects/$PROJECT_ID/items?query=issue:$ISSUE_NUMBER")
+          echo "Debug: ITEMS response = $ITEMS"
           
           ITEM_ID=$(echo "$ITEMS" | grep -o '"id": [0-9]*' | head -1 | grep -o '[0-9]*')
+          echo "Debug: ITEM_ID = $ITEM_ID"
           
           if [ -z "$ITEM_ID" ]; then
             echo "::warning::Could not find project item for issue #$ISSUE_NUMBER"
             exit 0
           fi
           
+          echo "Debug: Fetching field config"
           FIELD_CONFIG=$(curl -s -H "Authorization: Bearer $GITHUB_TOKEN" \
             -H "Accept: application/vnd.github+json" \
             "https://api.github.com/projects/$PROJECT_ID/fields")
+          echo "Debug: FIELD_CONFIG = $FIELD_CONFIG"
           
           STATUS_FIELD_ID=$(echo "$FIELD_CONFIG" | grep -o '"id": "[^"]*"' | head -1 | cut -d'"' -f4)
+          echo "Debug: STATUS_FIELD_ID = $STATUS_FIELD_ID"
           
           if [ -z "$STATUS_FIELD_ID" ]; then
             echo "::warning::Could not determine status field ID"
             exit 0
           fi
           
+          echo "Debug: Fetching field options"
           FIELD_OPTIONS=$(curl -s -H "Authorization: Bearer $GITHUB_TOKEN" \
             -H "Accept: application/vnd.github+json" \
             "https://api.github.com/projects/$PROJECT_ID/fields/$STATUS_FIELD_ID")
+          echo "Debug: FIELD_OPTIONS = $FIELD_OPTIONS"
           
           IN_REVIEW_OPTION_ID=$(echo "$FIELD_OPTIONS" | grep -i "in review" | grep -o '"id": [0-9]*' | head -1 | grep -o '[0-9]*')
+          echo "Debug: IN_REVIEW_OPTION_ID = $IN_REVIEW_OPTION_ID"
           
           if [ -z "$IN_REVIEW_OPTION_ID" ]; then
             echo "::warning::Could not find 'In Review' option ID"
             exit 0
           fi
           
+          echo "Debug: Updating project item $ITEM_ID with status field $STATUS_FIELD_ID"
           curl -s -X PATCH -H "Authorization: Bearer $GITHUB_TOKEN" \
             -H "Accept: application/vnd.github+json" \
             -H "Content-Type: application/json" \
