@@ -207,41 +207,10 @@ jobs:
           fi
           echo "rust-analyzer: $(rust-analyzer --version 2>/dev/null || echo 'not found')"
           
-          # Install jdtls for Java files
-          if ! command -v jdtls &> /dev/null; then
-            echo "Installing jdtls..."
-            mkdir -p $HOME/.local/share/jdtls
-            # Download and extract jdtls (using a recent stable version)
-            JDTLS_VERSION="0.24.1"
-            # Try multiple download URLs for reliability
-            DOWNLOAD_URLS=(
-              "https://github.com/eclipse-jdt/ls/releases/download/v$JDTLS_VERSION/jdtls-$JDTLS_VERSION-linux.gtk.x86_64.tar.gz"
-              "https://download.eclipse.org/technology/epp/downloads/release/$JDTLS_VERSION/R/jdtls-$JDTLS_VERSION-linux.gtk.x86_64.tar.gz"
-            )
-            DOWNLOAD_SUCCESS=false
-            for URL in "${DOWNLOAD_URLS[@]}"; do
-              echo "Attempting download from: $URL"
-              if curl -sL --fail -o /tmp/jdtls.tar.gz "$URL" 2>/dev/null; then
-                # Verify it's a valid tar.gz file
-                if file /tmp/jdtls.tar.gz | grep -q "gzip compressed"; then
-                  echo "Download successful, extracting..."
-                  tar -xz -C $HOME/.local/share/jdtls --strip-components=1 -f /tmp/jdtls.tar.gz
-                  DOWNLOAD_SUCCESS=true
-                  break
-                else
-                  echo "Warning: Downloaded file is not a valid gzip archive"
-                  rm -f /tmp/jdtls.tar.gz
-                fi
-              else
-                echo "Download failed from: $URL"
-              fi
-            done
-            if [ "$DOWNLOAD_SUCCESS" = false ]; then
-              echo "::warning::Could not download jdtls from any source. jdtls is optional for this workflow."
-              echo "jdtls: not found (optional dependency)"
-            fi
-          fi
-          echo "jdtls: $(jdtls --version 2>/dev/null || echo 'not found')"
+          # Install jdtls for Java files (optional)
+          # jdtls installation is skipped as the download URLs are not currently working
+          # The jdtls package is optional for this workflow
+          echo "jdtls: not found (optional dependency - download URLs unavailable)"
           
           # Install bash-language-server for bash scripts
           if ! command -v bash-language-server &> /dev/null; then
