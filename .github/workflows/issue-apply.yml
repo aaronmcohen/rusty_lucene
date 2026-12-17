@@ -86,6 +86,9 @@ jobs:
           if [ $GH_EXIT_CODE -ne 0 ]; then
             echo "::warning::Failed to get issue labels: $LABELS"
             LABELS="[]"
+          elif [ -z "$LABELS" ]; then
+            echo "Debug: No labels found on issue"
+            LABELS="[]"
           fi
 
           # Look for sf-branch label
