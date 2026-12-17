@@ -18,6 +18,7 @@ permissions:
   contents: write
   issues: write
   pull-requests: write
+  actions: write
 
 env:
   INFERENCE_BASEURL: ${{ vars.INFERENCE_BASEURL }}
@@ -60,7 +61,9 @@ jobs:
           ISSUE_NUMBER="${{ steps.issue.outputs.issue-number }}"
 
           # Get issue labels
-          # The gh CLI is authenticated via GITHUB_TOKEN automatically in GitHub Actions
+          # Unset GITHUB_TOKEN since gh CLI is already authenticated via the GitHub token.
+          # Having GITHUB_TOKEN set as an env var can interfere with gh CLI authentication.
+          unset GITHUB_TOKEN
           LABELS=$(gh issue view "$ISSUE_NUMBER" --json labels --jq '.labels[].name' 2>/dev/null || echo "[]")
 
           # Look for sf-branch label
@@ -347,58 +350,122 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -o pipefail
+          set +e
+
           ISSUE_NUMBER="${{ steps.issue.outputs.issue-number }}"
-          
+
+          echo "=== DEBUG: Update GitHub Project status to In Review ==="
+          echo "Issue Number: $ISSUE_NUMBER"
+          echo "GITHUB_TOKEN is set: $([ -n "$GITHUB_TOKEN" ] && echo 'yes' || echo 'no')"
+          echo "========================================================"
+
           echo "Updating GitHub Project status to 'In Review' for Issue #$ISSUE_NUMBER"
-          
+
           PROJECT_URL="${{ env.RUSTY_LUCENE_PROJECT_URL }}"
           PROJECT_ID=$(echo "$PROJECT_URL" | sed -n 's#.*/projects/\([0-9]*\)/.*#\1#p')
-          
+          echo "DEBUG: Extracted PROJECT_ID: $PROJECT_ID"
+
           if [ -z "$PROJECT_ID" ]; then
-            echo "::warning::Could not extract project ID"
+            echo "::warning::Could not extract project ID from URL: $PROJECT_URL"
             exit 0
           fi
-          
-          ITEMS=$(curl -s -H "Authorization: Bearer $GITHUB_TOKEN" \
+
+          # Fetch project items for this issue
+          echo "DEBUG: Fetching project items for issue #$ISSUE_NUMBER..."
+          ITEMS_RESPONSE=$(curl -s -w "\n%{http_code}" -H "Authorization: Bearer $GITHUB_TOKEN" \
             -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/projects/$PROJECT_ID/items?query=issue:$ISSUE_NUMBER")
-          
-          ITEM_ID=$(echo "$ITEMS" | grep -o '"id": [0-9]*' | head -1 | grep -o '[0-9]*')
-          
+            "https://api.github.com/projects/$PROJECT_ID/items?query=issue:$ISSUE_NUMBER" 2>&1)
+          ITEMS_HTTP_CODE=$(echo "$ITEMS_RESPONSE" | tail -n1)
+          ITEMS_BODY=$(echo "$ITEMS_RESPONSE" | sed '$d')
+          echo "DEBUG: Items API HTTP code: $ITEMS_HTTP_CODE"
+          echo "DEBUG: Items response (first 500 chars): $(echo "$ITEMS_BODY" | head -c 500)"
+
+          if [ "$ITEMS_HTTP_CODE" != "200" ]; then
+            echo "::warning::Failed to fetch project items (HTTP $ITEMS_HTTP_CODE). Skipping status update."
+            exit 0
+          fi
+
+          ITEM_ID=$(echo "$ITEMS_BODY" | grep -o '"id": [0-9]*' | head -1 | grep -o '[0-9]*')
+          echo "DEBUG: Extracted ITEM_ID: $ITEM_ID"
+
           if [ -z "$ITEM_ID" ]; then
-            echo "::warning::Could not find project item for issue #$ISSUE_NUMBER"
+            echo "::warning::Could not find project item for issue #$ISSUE_NUMBER (no matching item found)"
+            echo "DEBUG: Full items response for debugging:"
+            echo "$ITEMS_BODY" | head -c 2000
             exit 0
           fi
-          
-          FIELD_CONFIG=$(curl -s -H "Authorization: Bearer $GITHUB_TOKEN" \
+
+          # Fetch project fields
+          echo "DEBUG: Fetching project fields..."
+          FIELDS_RESPONSE=$(curl -s -w "\n%{http_code}" -H "Authorization: Bearer $GITHUB_TOKEN" \
             -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/projects/$PROJECT_ID/fields")
-          
-          STATUS_FIELD_ID=$(echo "$FIELD_CONFIG" | grep -o '"id": "[^"]*"' | head -1 | cut -d'"' -f4)
-          
+            "https://api.github.com/projects/$PROJECT_ID/fields" 2>&1)
+          FIELDS_HTTP_CODE=$(echo "$FIELDS_RESPONSE" | tail -n1)
+          FIELDS_BODY=$(echo "$FIELDS_RESPONSE" | sed '$d')
+          echo "DEBUG: Fields API HTTP code: $FIELDS_HTTP_CODE"
+          echo "DEBUG: Fields response (first 500 chars): $(echo "$FIELDS_BODY" | head -c 500)"
+
+          if [ "$FIELDS_HTTP_CODE" != "200" ]; then
+            echo "::warning::Failed to fetch project fields (HTTP $FIELDS_HTTP_CODE). Skipping status update."
+            exit 0
+          fi
+
+          STATUS_FIELD_ID=$(echo "$FIELDS_BODY" | grep -o '"id": "[^"]*"' | head -1 | cut -d'"' -f4)
+          echo "DEBUG: Extracted STATUS_FIELD_ID: $STATUS_FIELD_ID"
+
           if [ -z "$STATUS_FIELD_ID" ]; then
-            echo "::warning::Could not determine status field ID"
+            echo "::warning::Could not determine status field ID from project fields"
+            echo "DEBUG: Full fields response for debugging:"
+            echo "$FIELDS_BODY" | head -c 2000
             exit 0
           fi
-          
-          FIELD_OPTIONS=$(curl -s -H "Authorization: Bearer $GITHUB_TOKEN" \
+
+          # Fetch field options
+          echo "DEBUG: Fetching field options for field $STATUS_FIELD_ID..."
+          OPTIONS_RESPONSE=$(curl -s -w "\n%{http_code}" -H "Authorization: Bearer $GITHUB_TOKEN" \
             -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/projects/$PROJECT_ID/fields/$STATUS_FIELD_ID")
-          
-          IN_REVIEW_OPTION_ID=$(echo "$FIELD_OPTIONS" | grep -i "in review" | grep -o '"id": [0-9]*' | head -1 | grep -o '[0-9]*')
-          
-          if [ -z "$IN_REVIEW_OPTION_ID" ]; then
-            echo "::warning::Could not find 'In Review' option ID"
+            "https://api.github.com/projects/$PROJECT_ID/fields/$STATUS_FIELD_ID" 2>&1)
+          OPTIONS_HTTP_CODE=$(echo "$OPTIONS_RESPONSE" | tail -n1)
+          OPTIONS_BODY=$(echo "$OPTIONS_RESPONSE" | sed '$d')
+          echo "DEBUG: Options API HTTP code: $OPTIONS_HTTP_CODE"
+          echo "DEBUG: Options response (first 500 chars): $(echo "$OPTIONS_BODY" | head -c 500)"
+
+          if [ "$OPTIONS_HTTP_CODE" != "200" ]; then
+            echo "::warning::Failed to fetch field options (HTTP $OPTIONS_HTTP_CODE). Skipping status update."
             exit 0
           fi
-          
-          curl -s -X PATCH -H "Authorization: Bearer $GITHUB_TOKEN" \
+
+          IN_REVIEW_OPTION_ID=$(echo "$OPTIONS_BODY" | grep -i "in review" | grep -o '"id": [0-9]*' | head -1 | grep -o '[0-9]*')
+          echo "DEBUG: Extracted IN_REVIEW_OPTION_ID: $IN_REVIEW_OPTION_ID"
+
+          if [ -z "$IN_REVIEW_OPTION_ID" ]; then
+            echo "::warning::Could not find 'In Review' option ID in field options"
+            echo "DEBUG: Full options response for debugging:"
+            echo "$OPTIONS_BODY" | head -c 2000
+            exit 0
+          fi
+
+          # Update the project item status
+          echo "DEBUG: Updating project item $ITEM_ID with status field $STATUS_FIELD_ID = option $IN_REVIEW_OPTION_ID"
+          UPDATE_RESPONSE=$(curl -s -w "\n%{http_code}" -X PATCH \
+            -H "Authorization: Bearer $GITHUB_TOKEN" \
             -H "Accept: application/vnd.github+json" \
             -H "Content-Type: application/json" \
             -d "{\"field_id\": \"$STATUS_FIELD_ID\", \"value\": {\"option_id\": $IN_REVIEW_OPTION_ID}}" \
-            "https://api.github.com/projects/$PROJECT_ID/items/$ITEM_ID"
-          
-          echo "✓ Updated project status to 'In Review'"
+            "https://api.github.com/projects/$PROJECT_ID/items/$ITEM_ID" 2>&1)
+          UPDATE_HTTP_CODE=$(echo "$UPDATE_RESPONSE" | tail -n1)
+          UPDATE_BODY=$(echo "$UPDATE_RESPONSE" | sed '$d')
+          echo "DEBUG: Update API HTTP code: $UPDATE_HTTP_CODE"
+          echo "DEBUG: Update response (first 500 chars): $(echo "$UPDATE_BODY" | head -c 500)"
+
+          if [ "$UPDATE_HTTP_CODE" = "200" ] || [ "$UPDATE_HTTP_CODE" = "201" ]; then
+            echo "✓ Updated project status to 'In Review'"
+          else
+            echo "::warning::Failed to update project status (HTTP $UPDATE_HTTP_CODE)"
+            echo "DEBUG: Full update response for debugging:"
+            echo "$UPDATE_BODY" | head -c 2000
+          fi
 
       - name: Summary
         run: |
