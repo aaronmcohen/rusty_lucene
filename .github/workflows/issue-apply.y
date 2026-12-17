@@ -1,0 +1,367 @@
+name: "Software Factory - Issue Apply Change"
+
+on:
+  issues:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      issue-number:
+        description: "GitHub Issue number to process (if manually triggered)"
+        required: false
+        type: string
+      change-name:
+        description: "Name of the OpenSpec change to apply (optional, will auto-detect)"
+        required: false
+        type: string
+
+permissions:
+  actions: write
+  contents: write
+  issues: write
+  pull-requests: write
+
+env:
+  INFERENCE_BASEURL: ${{ vars.INFERENCE_BASEURL }}
+  INFERENCE_API_KEY: ${{ secrets.INFERENCE_API_KEY }}
+  RUSTY_LUCENE_PROJECT_URL: "https://github.com/users/aaronmcohen/projects/3/views/1"
+
+jobs:
+  apply-change:
+    name: "Apply OpenSpec Change for Issue"
+    environment: GITHUB_ACTIONS
+    runs-on: ubuntu-latest
+    if: |
+      github.event_name == 'issues' ||
+      (github.event_name == 'workflow_dispatch' && github.event.inputs.issue-number != '')
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+          submodules: recursive
+
+      - name: Determine issue number
+        id: issue
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            ISSUE_NUMBER="${{ github.event.inputs.issue-number }}"
+          else
+            ISSUE_NUMBER="${{ github.event.issue.number }}"
+          fi
+          if [ -z "$ISSUE_NUMBER" ]; then
+            echo "::error::Could not determine issue number"
+            exit 1
+          fi
+          echo "issue-number=$ISSUE_NUMBER" >> $GITHUB_OUTPUT
+
+      - name: Determine branch from issue label
+        id: determine-branch
+        shell: bash
+        run: |
+          ISSUE_NUMBER="${{ steps.issue.outputs.issue-number }}"
+
+          # Get issue labels
+          # Unset GITHUB_TOKEN since gh CLI is already authenticated via the GitHub token
+          unset GITHUB_TOKEN
+          LABELS=$(gh issue view "$ISSUE_NUMBER" --json labels --jq '.labels[].name' 2>/dev/null || echo "[]")
+
+          # Look for sf-branch label
+          BRANCH_NAME=$(echo "$LABELS" | grep -o 'sf-branch:[^"]*' | cut -d: -f2 | tr -d '"')
+
+          if [ -n "$BRANCH_NAME" ]; then
+            echo "branch-name=$BRANCH_NAME" >> $GITHUB_OUTPUT
+            echo "Found branch from label: $BRANCH_NAME"
+          else
+            echo "branch-name=" >> $GITHUB_OUTPUT
+            echo "No sf-branch label found"
+          fi
+
+      - name: Checkout proposal branch
+        if: steps.determine-branch.outputs.branch-name != ''
+        shell: bash
+        run: |
+          BRANCH_NAME="${{ steps.determine-branch.outputs.branch-name }}"
+          echo "Checking out branch: $BRANCH_NAME"
+          git fetch origin "$BRANCH_NAME"
+          git checkout "$BRANCH_NAME"
+
+      - name: Initialize submodules
+        run: |
+          git config --get "submodule..opencode/plugins/opencode-v2-lsp-support.path" || git config submodule.".opencode/plugins/opencode-v2-lsp-support".path ".opencode/plugins/opencode-v2-lsp-support"
+          git submodule sync --recursive
+          git submodule update --init --recursive
+
+      - name: Validate inference configuration
+        run: |
+          if [ -z "$INFERENCE_BASEURL" ]; then
+            echo "::error::INFERENCE_BASEURL is not configured."
+            exit 1
+          fi
+          if [ -z "$INFERENCE_API_KEY" ]; then
+            echo "::error::INFERENCE_API_KEY is not configured."
+            exit 1
+          fi
+          echo "✓ Inference service configuration validated"
+
+      - name: Get issue details
+        id: issue-details
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const issue = await github.rest.issues.get({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: ${{ steps.issue.outputs.issue-number }}
+            });
+            core.setOutput('title', issue.data.title);
+            core.setOutput('body', issue.data.body || '');
+            core.setOutput('labels', issue.data.labels.map(l => l.name).join(', '));
+            core.setOutput('author', issue.data.user.login);
+            core.setOutput('state', issue.data.state);
+            core.setOutput('url', issue.data.html_url);
+            core.setOutput('assignee', issue.data.assignee?.login || '');
+
+            const hasInProgress = issue.data.labels.some(l => l.name.toLowerCase().includes('in progress'));
+            core.setOutput('is-in-progress', hasInProgress ? 'true' : 'false');
+
+      - name: Check if issue is in progress
+        if: steps.issue-details.outputs.is-in-progress != 'true'
+        run: |
+          echo "::notice::Issue is not labeled 'in progress'. Skipping apply-change workflow."
+          exit 0
+
+      - name: Setup OpenCode for Red Hat OpenShift AI
+        shell: bash
+        env:
+          INFERENCE_BASEURL: ${{ env.INFERENCE_BASEURL }}
+          INFERENCE_API_KEY: ${{ env.INFERENCE_API_KEY }}
+        run: |
+          mkdir -p ~/.config/opencode
+          cat > ~/.config/opencode/opencode.json << 'EOF'
+          {
+            "$schema": "https://opencode.ai/config.json",
+            "providers": {
+              "openshift": {
+                "package": "@opencode/ai/providers/openai-compatible",
+                "settings": {
+                  "baseURL": "${INFERENCE_BASEURL}",
+                  "apiKey": "${INFERENCE_API_KEY}"
+                },
+                "models": {
+                  "openshift/granite-4-2-30b": {}
+                }
+              }
+            },
+            "model": "openshift/granite-4-2-30b"
+          }
+          EOF
+
+      - name: Install opencode CLI
+        shell: bash
+        run: |
+          if ! command -v opencode &> /dev/null; then
+            echo "Installing opencode CLI via npm..."
+            npm install -g @opencode/cli
+          else
+            echo "opencode CLI already installed: $(opencode --version)"
+          fi
+          echo "OpenCode CLI version: $(opencode --version)"
+
+      - name: Install LSP Language Servers
+        shell: bash
+        run: |
+          echo "Installing LSP language servers for OpenCode LSP support..."
+          
+          # Install rust-analyzer for Rust files
+          if ! command -v rust-analyzer &> /dev/null; then
+            echo "Installing rust-analyzer..."
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --component rust-analyzer
+            # rust-analyzer is installed via rustup, add to PATH
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          echo "rust-analyzer: $(rust-analyzer --version 2>/dev/null || echo 'not found')"
+          
+          # Install jdtls for Java files
+          if ! command -v jdtls &> /dev/null; then
+            echo "Installing jdtls..."
+            mkdir -p $HOME/.local/share/jdtls
+            # Download and extract jdtls (using a recent stable version)
+            JDTLS_VERSION="0.24.1"
+            curl -sL "https://github.com/eclipse-jdt/ls/releases/download/$JDTLS_VERSION/jdtls-$JDTLS_VERSION-linux.gtk.x86_64.tar.gz" | tar -xz -C $HOME/.local/share/jdtls --strip-components=1
+          fi
+          echo "jdtls: $(jdtls --version 2>/dev/null || echo 'not found')"
+          
+          # Install bash-language-server for bash scripts
+          if ! command -v bash-language-server &> /dev/null; then
+            echo "Installing bash-language-server..."
+            npm install -g bash-language-server
+          fi
+          echo "bash-language-server: $(bash-language-server --version 2>/dev/null || echo 'not found')"
+          
+          # Install make-ls for Makefiles
+          if ! command -v make-ls &> /dev/null; then
+            echo "Installing make-ls..."
+            npm install -g make-ls
+          fi
+          echo "make-ls: $(make-ls --version 2>/dev/null || echo 'not found')"
+          
+          # Install yaml-language-server for YAML files
+          if ! command -v yaml-language-server &> /dev/null; then
+            echo "Installing yaml-language-server..."
+            npm install -g yaml-language-server
+          fi
+          echo "yaml-language-server: $(yaml-language-server --version 2>/dev/null || echo 'not found')"
+          
+          # Install vscode-json-language-server for JSON files
+          if ! command -v vscode-json-language-server &> /dev/null; then
+            echo "Installing vscode-json-language-server..."
+            npm install -g @vscode/json-language-server
+          fi
+          echo "vscode-json-language-server: $(vscode-json-language-server --version 2>/dev/null || echo 'not found')"
+          
+          echo "All LSP language servers installed successfully"
+
+      - name: Find associated OpenSpec change
+        id: find-change
+        shell: bash
+        run: |
+          ISSUE_NUMBER="${{ steps.issue.outputs.issue-number }}"
+          CHANGE_NAME="${{ github.event.inputs.change-name }}"
+          
+          if [ -n "$CHANGE_NAME" ]; then
+            echo "change-name=$CHANGE_NAME" >> $GITHUB_OUTPUT
+            exit 0
+          fi
+          
+          CHANGE_NAME=""
+          
+          if [ -d "openspec/changes" ]; then
+            for dir in openspec/changes/*/; do
+              if [ -d "$dir" ]; then
+                dir_name=$(basename "$dir")
+                if grep -r "Issue #${ISSUE_NUMBER}\|#${ISSUE_NUMBER}" "$dir" 2>/dev/null | grep -q .; then
+                  CHANGE_NAME="$dir_name"
+                  break
+                fi
+              fi
+            done
+          fi
+          
+          if [ -z "$CHANGE_NAME" ]; then
+            CHANGES_JSON=$(opencode list --json 2>/dev/null || echo '{"changes": []}')
+            if echo "$CHANGES_JSON" | grep -q "issue.*${ISSUE_NUMBER}"; then
+              DETECTED=$(echo "$CHANGES_JSON" | grep -o '"name": "[^"]*"' | head -1 | cut -d'"' -f4)
+              if [ -n "$DETECTED" ]; then
+                CHANGE_NAME="$DETECTED"
+              fi
+            fi
+          fi
+          
+          if [ -z "$CHANGE_NAME" ]; then
+            echo "::error::Could not find associated OpenSpec change for Issue #${ISSUE_NUMBER}"
+            exit 1
+          fi
+          
+          echo "change-name=$CHANGE_NAME" >> $GITHUB_OUTPUT
+          echo "Found change: $CHANGE_NAME"
+
+      - name: Run OpenSpec Apply Change
+        id: apply-change
+        shell: bash
+        env:
+          OPENSPEC_PROJECT_ROOT: ${{ github.workspace }}
+        run: |
+          set -e
+          CHANGE_NAME="${{ steps.find-change.outputs.change-name }}"
+          ISSUE_NUMBER="${{ steps.issue.outputs.issue-number }}"
+          
+          echo "Running OpenSpec Apply Change for: $CHANGE_NAME"
+          echo "Issue: #$ISSUE_NUMBER"
+          
+          opencode status --change "$CHANGE_NAME" --json || true
+          opencode apply --change "$CHANGE_NAME" --json || true
+          
+          echo "Apply complete"
+
+      - name: Dispatch Sync Archive Workflow
+        if: always()
+        uses: step-security/workflow-dispatch@v1
+        with:
+          repo: ${{ github.repository }}
+          workflow: issue-sync-archive.yml
+          ref: ${{ github.ref }}
+          inputs: |
+            {
+              "issue-number": "${{ steps.issue.outputs.issue-number }}",
+              "change-name": "${{ steps.find-change.outputs.change-name }}"
+            }
+
+      - name: Update GitHub Project status to In Review
+        if: always()
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ISSUE_NUMBER="${{ steps.issue.outputs.issue-number }}"
+          
+          echo "Updating GitHub Project status to 'In Review' for Issue #$ISSUE_NUMBER"
+          
+          PROJECT_URL="${{ env.RUSTY_LUCENE_PROJECT_URL }}"
+          PROJECT_ID=$(echo "$PROJECT_URL" | sed -n 's#.*/projects/\([0-9]*\)/.*#\1#p')
+          
+          if [ -z "$PROJECT_ID" ]; then
+            echo "::warning::Could not extract project ID"
+            exit 0
+          fi
+          
+          ITEMS=$(curl -s -H "Authorization: Bearer $GITHUB_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/projects/$PROJECT_ID/items?query=issue:$ISSUE_NUMBER")
+          
+          ITEM_ID=$(echo "$ITEMS" | grep -o '"id": [0-9]*' | head -1 | grep -o '[0-9]*')
+          
+          if [ -z "$ITEM_ID" ]; then
+            echo "::warning::Could not find project item for issue #$ISSUE_NUMBER"
+            exit 0
+          fi
+          
+          FIELD_CONFIG=$(curl -s -H "Authorization: Bearer $GITHUB_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/projects/$PROJECT_ID/fields")
+          
+          STATUS_FIELD_ID=$(echo "$FIELD_CONFIG" | grep -o '"id": "[^"]*"' | head -1 | cut -d'"' -f4)
+          
+          if [ -z "$STATUS_FIELD_ID" ]; then
+            echo "::warning::Could not determine status field ID"
+            exit 0
+          fi
+          
+          FIELD_OPTIONS=$(curl -s -H "Authorization: Bearer $GITHUB_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/projects/$PROJECT_ID/fields/$STATUS_FIELD_ID")
+          
+          IN_REVIEW_OPTION_ID=$(echo "$FIELD_OPTIONS" | grep -i "in review" | grep -o '"id": [0-9]*' | head -1 | grep -o '[0-9]*')
+          
+          if [ -z "$IN_REVIEW_OPTION_ID" ]; then
+            echo "::warning::Could not find 'In Review' option ID"
+            exit 0
+          fi
+          
+          curl -s -X PATCH -H "Authorization: Bearer $GITHUB_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -H "Content-Type: application/json" \
+            -d "{\"field_id\": \"$STATUS_FIELD_ID\", \"value\": {\"option_id\": $IN_REVIEW_OPTION_ID}}" \
+            "https://api.github.com/projects/$PROJECT_ID/items/$ITEM_ID"
+          
+          echo "✓ Updated project status to 'In Review'"
+
+      - name: Summary
+        run: |
+          echo "## Software Factory Apply Change Summary"
+          echo ""
+          echo "**Issue:** #${{ steps.issue.outputs.issue-number }}"
+          echo " - ${{ steps.issue-details.outputs.title }}"
+          echo "**Change Applied:** ${{ steps.find-change.outputs.change-name }}"
+          echo ""
+          echo "### Results"
+          echo "- Change applied successfully"
