@@ -109,6 +109,8 @@
   // via the opencode-v2-lsp-support plugin. See:
   // https://github.com/christensenjairus/opencode-v2-lsp-support
   //
+  // The plugin is placed in `.opencode/plugins/opencode-v2-lsp-support` within this
+  // project and is auto-discovered by OpenCode (no `plugins` array entry needed).
   // Language servers must be installed separately. The following are configured:
   //  - rust:      rust-analyzer (for .rs files)
   //  - java:      jdtls (for .java files)
@@ -116,9 +118,6 @@
   //  - make:      make-ls (for Makefile, makefile files)
   //  - yaml:      yaml-language-server (for .yaml, .yml files, including GitHub Actions)
   //  - json:      vscode-json-language-server (for .json, .jsonc files)
-  "plugins": [
-    ".opencode/plugins/opencode-v2-lsp-support"
-  ],
   "lsp": {
     "rust": {
       "command": ["rust-analyzer"],
