@@ -71,6 +71,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set +e
           ISSUE_NUMBER="${{ steps.issue.outputs.issue-number }}"
 
           echo "Debug: Getting labels for issue #$ISSUE_NUMBER"
