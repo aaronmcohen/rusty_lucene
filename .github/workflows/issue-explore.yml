@@ -153,6 +153,25 @@ jobs:
           fi
           echo "OpenCode CLI version: $(opencode --version)"
 
+      - name: Install OpenSpec skill for opencode
+        shell: bash
+        run: |
+          echo "================================================================"
+          echo "DEBUG: Installing OpenSpec skill for opencode"
+          echo "================================================================"
+          # Install the OpenSpec skill for opencode
+          if ! opencode plugin list 2>&1 | grep -q "@vladislavlad/opencode-openspec-plugin"; then
+            echo "Installing @vladislavlad/opencode-openspec-plugin..."
+            opencode plugin add @vladislavlad/opencode-openspec-plugin 2>&1 || echo "Failed to install plugin, attempting npm install..."
+            # Fallback: install via npm if opencode plugin add fails
+            npm install -g @vladislavlad/opencode-openspec-plugin 2>&1 || echo "npm install also failed"
+          else
+            echo "OpenSpec skill already installed"
+          fi
+          # Verify the skill is available
+          opencode plugin list 2>&1
+          echo "================================================================"
+
       - name: Debug - Show available models
         shell: bash
         run: |
@@ -1011,6 +1030,11 @@ jobs:
           echo "Created branch: $BRANCH_NAME"
 
           # Push the branch
+          # Handle the case where the branch already exists on the remote with different commits
+          # This can happen when the workflow is retried or when there are concurrent runs
+          git pull --rebase origin "$BRANCH_NAME" 2>/dev/null || echo "DEBUG: Pull --rebase failed or branch not found locally, trying fetch + rebase..."
+          git fetch origin "$BRANCH_NAME" 2>/dev/null && echo "DEBUG: Fetch succeeded" || echo "DEBUG: Fetch failed (branch may not exist remotely)"
+          git rebase origin "$BRANCH_NAME" 2>/dev/null || echo "DEBUG: Rebase failed (branch may not exist remotely, will force push)"
           git push origin "$BRANCH_NAME"
           echo "Pushed branch: $BRANCH_NAME"
 
