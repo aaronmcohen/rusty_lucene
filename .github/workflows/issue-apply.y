@@ -68,6 +68,8 @@ jobs:
       - name: Determine branch from issue label
         id: determine-branch
         shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           ISSUE_NUMBER="${{ steps.issue.outputs.issue-number }}"
 
