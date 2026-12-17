@@ -121,9 +121,40 @@ jobs:
             core.setOutput('assignee', issue.data.assignee?.login || '');
 
             const hasInProgress = issue.data.labels.some(l => l.name.toLowerCase().includes('in progress'));
-            const hasReady = issue.data.labels.some(l => l.name.toLowerCase().includes('ready'));
+            const hasReadyLabel = issue.data.labels.some(l => l.name.toLowerCase().includes('ready'));
+
+            // Check GitHub Project item status for "ready" / "in progress"
+            // Issue #3 may be in "ready" status in the project without any labels
+            let projectStatus = 'unknown';
+            try {
+              const projectUrl = "${{ env.RUSTY_LUCENE_PROJECT_URL }}";
+              const match = projectUrl.match(/\/projects\/(\d+)\//);
+              if (match) {
+                const projectId = match[1];
+                // Use REST API directly for classic projects
+                const response = await fetch(`https://api.github.com/projects/${projectId}/items?per_page=100`, {
+                  headers: {
+                    Authorization: `Bearer ${process.env.GITHUB_TOKEN}`,
+                    Accept: 'application/vnd.github+json'
+                  }
+                });
+                const items = await response.json();
+                const item = items.find(
+                  i => i.resource?.type === 'Issue' && 
+                       i.resource?.url?.includes(`/issues/${issue.data.number}`)
+                );
+                if (item?.status) {
+                  projectStatus = item.status.toLowerCase();
+                }
+              }
+            } catch (e) {
+              core.info(`Could not fetch project status: ${e.message}`);
+            }
+
+            const isReady = hasReadyLabel || projectStatus === 'ready' || hasInProgress;
             core.setOutput('is-in-progress', hasInProgress ? 'true' : 'false');
-            core.setOutput('is-ready', hasReady ? 'true' : 'false');
+            core.setOutput('is-ready', isReady ? 'true' : 'false');
+            core.setOutput('project-status', projectStatus);
 
       - name: Check if issue is in progress or ready
         if: steps.issue-details.outputs.is-in-progress != 'true' && steps.issue-details.outputs.is-ready != 'true'
