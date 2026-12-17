@@ -286,7 +286,7 @@ jobs:
         if: always()
         uses: step-security/workflow-dispatch@v1
         with:
-          repository: ${{ github.repository }}
+          repo: ${{ github.repository }}
           workflow: issue-sync-archive.yml
           ref: ${{ github.ref }}
           inputs: |
