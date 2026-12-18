@@ -88,6 +88,70 @@ jobs:
             core.setOutput('url', issue.data.html_url);
             core.setOutput('assignee', issue.data.assignee?.login || '');
 
+      - name: Check if issue is in Backlog state
+        id: check-backlog
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ISSUE_NUMBER="${{ steps.issue.outputs.issue-number }}"
+          PROJECT_URL="${{ env.RUSTY_LUCENE_PROJECT_URL }}"
+          
+          # Extract project ID from URL (e.g., https://github.com/users/aaronmcohen/projects/3/views/1 -> 3)
+          PROJECT_ID=$(echo "$PROJECT_URL" | sed -n 's#.*/projects/\([0-9]*\)/.*#\1#p')
+          
+          if [ -z "$PROJECT_ID" ]; then
+            echo "::error::Could not extract project ID from RUSTY_LUCENE_PROJECT_URL: $PROJECT_URL"
+            exit 1
+          fi
+          
+          echo "Checking project $PROJECT_ID for issue #$ISSUE_NUMBER"
+          
+          # Check if the issue is in the project using the classic Projects API
+          CLASSIC_ITEMS=$(curl -s -H "Authorization: Bearer $GITHUB_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/projects/$PROJECT_ID/items?per_page=100" 2>&1)
+          
+          # Check if the issue is in the project
+          ISSUE_IN_PROJECT=$(echo "$CLASSIC_ITEMS" | grep -o '"content_url": "[^"]*issues[^"]*"' | grep -c "$ISSUE_NUMBER" || echo "0")
+          
+          if [ "$ISSUE_IN_PROJECT" -eq 0 ]; then
+            echo "Issue #$ISSUE_NUMBER not found in project $PROJECT_ID"
+            echo "skip=true" >> $GITHUB_OUTPUT
+            echo "Issue is not in the project, skipping explore workflow"
+            exit 0
+          fi
+          
+          # Get the item ID for this issue
+          ITEM_ID=$(echo "$CLASSIC_ITEMS" | grep -o '"id": [0-9]*' | head -1 | grep -o '[0-9]*')
+          
+          if [ -z "$ITEM_ID" ]; then
+            echo "Could not find item ID for issue #$ISSUE_NUMBER"
+            echo "skip=true" >> $GITHUB_OUTPUT
+            exit 0
+          fi
+          
+          # Get the item details to check the Status field
+          ITEM_DETAILS=$(curl -s -H "Authorization: Bearer $GITHUB_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/projects/$PROJECT_ID/items/$ITEM_ID" 2>&1)
+          
+          # Check if the Status field is "Backlog"
+          # The classic API returns field values in a specific format
+          if echo "$ITEM_DETAILS" | grep -qi '"name": *"Backlog"' || echo "$ITEM_DETAILS" | grep -qi '"value": *"Backlog"'; then
+            echo "Issue #$ISSUE_NUMBER is in Backlog state, proceeding with explore workflow"
+            echo "skip=false" >> $GITHUB_OUTPUT
+          else
+            echo "Issue #$ISSUE_NUMBER is NOT in Backlog state, skipping explore workflow"
+            echo "skip=true" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Skip if not in Backlog state
+        if: steps.check-backlog.outputs.skip == 'true'
+        run: |
+          echo "Issue is not in Backlog state, skipping explore workflow"
+          exit 0
+
       # CRITICAL: Write issue body to file using actions/github-script (Node.js).
       # This avoids bash string interpolation of the issue body, which contains
       # markdown with special characters (lines starting with "-", section
