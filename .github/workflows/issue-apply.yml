@@ -431,7 +431,7 @@ jobs:
             --standalone \
             --model openshift/granite-4-2-30b \
             --format json \
-            "Apply the changes from OpenSpec change '$CHANGE_NAME' to the repository." > /tmp/apply_output.json 2>/tmp/apply_stderr.txt || true
+            "/openspec-apply-change" > /tmp/apply_output.json 2>/tmp/apply_stderr.txt || true
 
           # Capture the exit code immediately
           APPLY_EXIT_CODE=$?
