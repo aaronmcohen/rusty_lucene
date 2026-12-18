@@ -265,7 +265,7 @@ jobs:
             mkdir -p "$JDTLS_DIR"
 
             # Try the correct Eclipse JDT Language Server repository
-            JDTLS_REPO="https://x-access-token:$GITHUB_TOKEN@github.com/eclipse-jdt/jdtls.git"
+            JDTLS_REPO="https://x-access-token:$GITHUB_TOKEN@github.com/eclipse-jdtls/eclipse.jdt.ls.git"
 
             CLONE_SUCCESS=false
             echo "Attempting to clone from: $JDTLS_REPO"
@@ -307,7 +307,7 @@ jobs:
 
             # Try to clone the make-ls repository with GitHub token authentication
             # Use the GitHub token from the workflow environment for authentication
-            if git clone --depth 1 https://x-access-token:$GITHUB_TOKEN@github.com/olrz/make-ls.git "$MAKE_LS_DIR/make-ls" 2>&1; then
+            if git clone --depth 1 https://x-access-token:$GITHUB_TOKEN@github.com/owenrumney/make-ls.git "$MAKE_LS_DIR/make-ls" 2>&1; then
               echo "make-ls source cloned successfully"
               # Check if there's a binary or script
               if [ -f "$MAKE_LS_DIR/make-ls/make-ls" ]; then
