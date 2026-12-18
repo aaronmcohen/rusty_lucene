@@ -425,13 +425,14 @@ jobs:
 
           # Use opencode run with --format json to get structured output
           # The change name is used as the session title for tracking
+          # Output to both files AND console live using tee with process substitution
           opencode run \
             --title "Software Factory Apply Change - $CHANGE_NAME" \
             --auto \
             --standalone \
             --model openshift/granite-4-2-30b \
             --format json \
-            "/openspec-apply-change" > /tmp/apply_output.json 2>/tmp/apply_stderr.txt || true
+            "/openspec-apply-change" > >(tee /tmp/apply_output.json) 2> >(tee /tmp/apply_stderr.txt >&2) || true
 
           # Capture the exit code immediately
           APPLY_EXIT_CODE=$?
