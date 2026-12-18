@@ -316,11 +316,27 @@ jobs:
           echo "yaml-language-server: $(yaml-language-server --version 2>/dev/null || echo 'not found')"
           
           # Install vscode-json-language-server for JSON files
+          # NOTE: @vscode/json-language-server package may not exist on npm or may have a different name
+          # This is an optional dependency - if it fails, we skip it gracefully.
           if ! command -v vscode-json-language-server &> /dev/null; then
-            echo "Installing vscode-json-language-server..."
-            npm install -g @vscode/json-language-server
+            echo "Installing vscode-json-language-server (optional JSON language server)..."
+            # Check if package exists on npm before attempting install
+            if npm view @vscode/json-language-server version >/dev/null 2>&1; then
+              echo "Package @vscode/json-language-server found on npm, installing..."
+              if npm install -g @vscode/json-language-server 2>&1; then
+                echo "vscode-json-language-server installed successfully"
+              else
+                echo "::warning::Failed to install vscode-json-language-server despite package existing on npm"
+                echo "vscode-json-language-server: not found (optional dependency)"
+              fi
+            else
+              echo "::warning::@vscode/json-language-server package not found on npm (this is expected - the package may not exist or may be named differently)"
+              echo "Skipping vscode-json-language-server installation - this is an optional dependency for JSON LSP support"
+              echo "vscode-json-language-server: not found (optional dependency)"
+            fi
+          else
+            echo "vscode-json-language-server already installed: $(vscode-json-language-server --version 2>/dev/null || echo 'not found')"
           fi
-          echo "vscode-json-language-server: $(vscode-json-language-server --version 2>/dev/null || echo 'not found')"
           
           echo "All LSP language servers installed successfully"
 
