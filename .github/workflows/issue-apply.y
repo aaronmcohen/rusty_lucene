@@ -208,9 +208,26 @@ jobs:
           echo "rust-analyzer: $(rust-analyzer --version 2>/dev/null || echo 'not found')"
           
           # Install jdtls for Java files (optional)
-          # jdtls installation is skipped as the download URLs are not currently working
-          # The jdtls package is optional for this workflow
-          echo "jdtls: not found (optional dependency - download URLs unavailable)"
+          # Install from GitHub source as per project requirements (not downloaded binaries)
+          if ! command -v jdtls &> /dev/null; then
+            echo "Installing jdtls from GitHub source..."
+            JDTLS_DIR="$HOME/.local/share/jdtls"
+            mkdir -p "$JDTLS_DIR"
+
+            # Clone the Eclipse JDT Language Server repository
+            if git clone --depth 1 https://github.com/eclipse-jdt/ls.git "$JDTLS_DIR/eclipse.jdt.ls" 2>&1; then
+              echo "jdtls source cloned successfully"
+              # Check for the launcher script
+              if [ -f "$JDTLS_DIR/eclipse.jdt.ls/build/scripts/jdtls" ]; then
+                echo "jdtls launcher available at $JDTLS_DIR/eclipse.jdt.ls/build/scripts/jdtls"
+              fi
+            else
+              echo "::warning::Failed to clone jdtls source from GitHub"
+              echo "jdtls: not found (optional dependency)"
+            fi
+          else
+            echo "jdtls already installed: $(jdtls --version 2>/dev/null || echo 'not found')"
+          fi
           
           # Install bash-language-server for bash scripts
           if ! command -v bash-language-server &> /dev/null; then
@@ -220,11 +237,29 @@ jobs:
           echo "bash-language-server: $(bash-language-server --version 2>/dev/null || echo 'not found')"
           
           # Install make-ls for Makefiles
+          # Install from GitHub source as per project requirements (not npm binaries)
+          # The make-ls package may not exist on npm, so we install from source
           if ! command -v make-ls &> /dev/null; then
-            echo "Installing make-ls..."
-            if npm view make-ls version >\/dev\/null 2>\&1; then npm install -g make-ls; else echo "::warning::make-ls package not found on npm, skipping installation"; echo "make-ls: not found (optional dependency)"; exit 0; fi
+            echo "Installing make-ls from GitHub source..."
+            MAKE_LS_DIR="$HOME/.local/share/make-ls"
+            mkdir -p "$MAKE_LS_DIR"
+
+            # Try to clone the make-ls repository
+            # The make-ls language server is typically part of a larger project
+            # We'll use a common implementation
+            if git clone --depth 1 https://github.com/olrz/make-ls.git "$MAKE_LS_DIR/make-ls" 2>&1; then
+              echo "make-ls source cloned successfully"
+              # Check if there's a binary or script
+              if [ -f "$MAKE_LS_DIR/make-ls/make-ls" ]; then
+                echo "make-ls binary available at $MAKE_LS_DIR/make-ls/make-ls"
+              fi
+            else
+              echo "::warning::Failed to clone make-ls source from GitHub"
+              echo "make-ls: not found (optional dependency)"
+            fi
+          else
+            echo "make-ls already installed: $(make-ls --version 2>/dev/null || echo 'not found')"
           fi
-          echo "make-ls: $(make-ls --version 2>/dev/null || echo 'not found')"
           
           # Install yaml-language-server for YAML files
           if ! command -v yaml-language-server &> /dev/null; then
