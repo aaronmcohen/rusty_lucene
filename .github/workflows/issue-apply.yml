@@ -206,12 +206,41 @@ jobs:
           
           # Install rust-analyzer for Rust files
           if ! command -v rust-analyzer &> /dev/null; then
-            echo "Installing rust-analyzer..."
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --component rust-analyzer
-            # rust-analyzer is installed via rustup, add to PATH
-            export PATH="$HOME/.cargo/bin:$PATH"
+            echo "Installing rust-analyzer via rustup..."
+            # Install rustup and rust-analyzer
+            # Use -y for non-interactive, --profile minimal for minimal install
+            if curl --proto '=https' --tlsv1.2 -sSf 'https://sh.rustup.rs' | sh -s -- -y --profile minimal --component rust-analyzer 2>&1; then
+              echo "rustup install completed successfully"
+              # rust-analyzer is installed via rustup, add to PATH for subsequent commands in this step
+              export PATH="$HOME/.cargo/bin:$PATH"
+              echo "Updated PATH to include $HOME/.cargo/bin"
+            else
+              echo "::warning::rustup install command failed (exit code $?)"
+              echo "Attempting fallback: installing rust-analyzer directly..."
+              # Fallback: try installing rust-analyzer directly
+              if command -v rustup &> /dev/null; then
+                rustup toolchain install stable --profile minimal 2>&1
+                rustup component add rust-analyzer 2>&1
+                export PATH="$HOME/.cargo/bin:$PATH"
+              else
+                echo "::warning::rustup not available, cannot install rust-analyzer"
+              fi
+            fi
+          else
+            echo "rust-analyzer already installed: $(rust-analyzer --version 2>/dev/null || echo 'not found')"
           fi
-          echo "rust-analyzer: $(rust-analyzer --version 2>/dev/null || echo 'not found')"
+          # Final check with debug output
+          echo "Debug: Checking rust-analyzer availability..."
+          if command -v rust-analyzer &> /dev/null; then
+            RUST_ANALYZER_VERSION="$(rust-analyzer --version 2>/dev/null || echo 'unknown')"
+            echo "rust-analyzer: ${RUST_ANALYZER_VERSION}"
+            echo "rust-analyzer PATH: $(command -v rust-analyzer)"
+          else
+            echo "rust-analyzer: not found"
+            echo "PATH: ${PATH}"
+            echo "HOME: ${HOME}"
+            echo "Checking if cargo bin exists: $(ls -la "${HOME}/.cargo/bin" 2>/dev/null || echo 'cargo bin not found')"
+          fi
           
           # Install jdtls for Java files
           if ! command -v jdtls &> /dev/null; then
@@ -257,11 +286,27 @@ jobs:
           echo "bash-language-server: $(bash-language-server --version 2>/dev/null || echo 'not found')"
           
           # Install make-ls for Makefiles
+          # NOTE: make-ls package does not exist on npm. The correct package name may have changed.
+          # This is an optional dependency - if it fails, we skip it gracefully.
           if ! command -v make-ls &> /dev/null; then
-            echo "Installing make-ls..."
-            if npm view make-ls version >\/dev\/null 2>\&1; then npm install -g make-ls; else echo "::warning::make-ls package not found on npm, skipping installation"; echo "make-ls: not found (optional dependency)"; exit 0; fi
+            echo "Installing make-ls (optional Makefile language server)..."
+            # Check if package exists on npm before attempting install
+            if npm view make-ls version >/dev/null 2>&1; then
+              echo "Package make-ls found on npm, installing..."
+              if npm install -g make-ls 2>&1; then
+                echo "make-ls installed successfully"
+              else
+                echo "::warning::Failed to install make-ls despite package existing on npm"
+                echo "make-ls: not found (optional dependency)"
+              fi
+            else
+              echo "::warning::make-ls package not found on npm (this is expected - the package may not exist or may be named differently)"
+              echo "Skipping make-ls installation - this is an optional dependency for Makefile LSP support"
+              echo "make-ls: not found (optional dependency)"
+            fi
+          else
+            echo "make-ls already installed: $(make-ls --version 2>/dev/null || echo 'not found')"
           fi
-          echo "make-ls: $(make-ls --version 2>/dev/null || echo 'not found')"
           
           # Install yaml-language-server for YAML files
           if ! command -v yaml-language-server &> /dev/null; then
