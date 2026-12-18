@@ -376,9 +376,9 @@ jobs:
           fi
           
           if [ -z "$CHANGE_NAME" ]; then
-            CHANGES_JSON=$(opencode list --json 2>/dev/null || echo '{"changes": []}')
+            CHANGES_JSON=$(opencode session list --format json 2>/dev/null || echo '{"sessions": []}')
             if echo "$CHANGES_JSON" | grep -q "issue.*${ISSUE_NUMBER}"; then
-              DETECTED=$(echo "$CHANGES_JSON" | grep -o '"name": "[^"]*"' | head -1 | cut -d'"' -f4)
+              DETECTED=$(echo "$CHANGES_JSON" | grep -o '"title": "[^"]*"' | head -1 | cut -d'"' -f4)
               if [ -n "$DETECTED" ]; then
                 CHANGE_NAME="$DETECTED"
               fi
@@ -406,8 +406,34 @@ jobs:
           echo "Running OpenSpec Apply Change for: $CHANGE_NAME"
           echo "Issue: #$ISSUE_NUMBER"
           
-          opencode status --change "$CHANGE_NAME" --json || true
-          opencode apply --change "$CHANGE_NAME" --json || true
+          # Use opencode run with --format json to get structured output
+          # The change name is used as the session title for tracking
+          opencode run \
+            --title "Software Factory Apply Change - $CHANGE_NAME" \
+            --auto \
+            --standalone \
+            --model openshift/granite-4-2-30b \
+            --format json \
+            "Apply the changes from OpenSpec change '$CHANGE_NAME' to the repository." > /tmp/apply_output.json 2>/tmp/apply_stderr.txt || true
+          
+          # Capture the exit code immediately
+          APPLY_EXIT_CODE=$?
+          echo "DEBUG: opencode apply exit code: $APPLY_EXIT_CODE"
+          
+          # Show stderr if it exists
+          if [ -f /tmp/apply_stderr.txt ]; then
+            echo "DEBUG: opencode stderr content:"
+            cat /tmp/apply_stderr.txt
+            echo ""
+          fi
+          
+          # Show the output
+          if [ -f /tmp/apply_output.json ]; then
+            echo "DEBUG: opencode output size: $(wc -c < /tmp/apply_output.json) bytes"
+            echo "DEBUG: opencode output (first 500 chars):"
+            head -c 500 /tmp/apply_output.json
+            echo ""
+          fi
           
           echo "Apply complete"
 
