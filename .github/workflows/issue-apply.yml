@@ -169,7 +169,8 @@ jobs:
           INFERENCE_API_KEY: ${{ env.INFERENCE_API_KEY }}
         run: |
           mkdir -p ~/.config/opencode
-          cat > ~/.config/opencode/opencode.json << 'EOF'
+          # Write the config file with single quotes to preserve $schema literal
+          cat > ~/.config/opencode/opencode.json << 'EOJSON'
           {
             "$schema": "https://opencode.ai/config.json",
             "providers": {
@@ -186,7 +187,12 @@ jobs:
             },
             "model": "openshift/granite-4-2-30b"
           }
-          EOF
+          EOJSON
+          # Substitute the placeholders with actual environment variable values
+          sed -i "s|__INFERENCE_BASEURL__|${INFERENCE_BASEURL}|g" ~/.config/opencode/opencode.json
+          sed -i "s|__INFERENCE_API_KEY__|${INFERENCE_API_KEY}|g" ~/.config/opencode/opencode.json
+          echo "OpenCode configured for Red Hat OpenShift AI"
+
 
       - name: Install opencode CLI
         shell: bash
@@ -258,10 +264,26 @@ jobs:
             JDTLS_DIR="$HOME/.local/share/jdtls"
             mkdir -p "$JDTLS_DIR"
 
-            # Clone the Eclipse JDT Language Server repository with GitHub token authentication
-            # Use the GitHub token from the workflow environment for authentication
-            if git clone --depth 1 https://x-access-token:$GITHUB_TOKEN@github.com/eclipse-jdt/ls.git "$JDTLS_DIR/eclipse.jdt.ls" 2>&1; then
-              echo "jdtls source cloned successfully"
+            # Try multiple repository URLs for reliability
+            JDTLS_REPOS=(
+              "https://x-access-token:$GITHUB_TOKEN@github.com/eclipse-jdt/ls.git"
+              "https://x-access-token:$GITHUB_TOKEN@github.com/eclipse-jdt/jdtls.git"
+              "https://github.com/eclipse-jdt/ls.git"
+            )
+
+            CLONE_SUCCESS=false
+            for REPO_URL in "${JDTLS_REPOS[@]}"; do
+              echo "Attempting to clone from: $REPO_URL"
+              if git clone --depth 1 "$REPO_URL" "$JDTLS_DIR/eclipse.jdt.ls" 2>&1; then
+                echo "jdtls source cloned successfully"
+                CLONE_SUCCESS=true
+                break
+              else
+                echo "Clone failed from: $REPO_URL"
+              fi
+            done
+
+            if [ "$CLONE_SUCCESS" = true ]; then
               # Check for the launcher script
               if [ -f "$JDTLS_DIR/eclipse.jdt.ls/build/scripts/jdtls" ]; then
                 echo "jdtls launcher available at $JDTLS_DIR/eclipse.jdt.ls/build/scripts/jdtls"
