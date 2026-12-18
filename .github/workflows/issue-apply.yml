@@ -264,24 +264,17 @@ jobs:
             JDTLS_DIR="$HOME/.local/share/jdtls"
             mkdir -p "$JDTLS_DIR"
 
-            # Try multiple repository URLs for reliability
-            JDTLS_REPOS=(
-              "https://x-access-token:$GITHUB_TOKEN@github.com/eclipse-jdt/ls.git"
-              "https://x-access-token:$GITHUB_TOKEN@github.com/eclipse-jdt/jdtls.git"
-              "https://github.com/eclipse-jdt/ls.git"
-            )
+            # Try the correct Eclipse JDT Language Server repository
+            JDTLS_REPO="https://x-access-token:$GITHUB_TOKEN@github.com/eclipse-jdt/jdtls.git"
 
             CLONE_SUCCESS=false
-            for REPO_URL in "${JDTLS_REPOS[@]}"; do
-              echo "Attempting to clone from: $REPO_URL"
-              if git clone --depth 1 "$REPO_URL" "$JDTLS_DIR/eclipse.jdt.ls" 2>&1; then
+            echo "Attempting to clone from: $JDTLS_REPO"
+            if git clone --depth 1 "$JDTLS_REPO" "$JDTLS_DIR/eclipse.jdt.ls" 2>&1; then
                 echo "jdtls source cloned successfully"
                 CLONE_SUCCESS=true
-                break
-              else
-                echo "Clone failed from: $REPO_URL"
-              fi
-            done
+            else
+                echo "Clone failed from: $JDTLS_REPO"
+            fi
 
             if [ "$CLONE_SUCCESS" = true ]; then
               # Check for the launcher script
