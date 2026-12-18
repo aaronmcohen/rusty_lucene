@@ -201,6 +201,8 @@ jobs:
 
       - name: Install LSP Language Servers
         shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           echo "================================================================"
           echo "DEBUG: Install LSP Language Servers step started"
@@ -256,8 +258,9 @@ jobs:
             JDTLS_DIR="$HOME/.local/share/jdtls"
             mkdir -p "$JDTLS_DIR"
 
-            # Clone the Eclipse JDT Language Server repository
-            if git clone --depth 1 https://github.com/eclipse-jdt/ls.git "$JDTLS_DIR/eclipse.jdt.ls" 2>&1; then
+            # Clone the Eclipse JDT Language Server repository with GitHub token authentication
+            # Use the GitHub token from the workflow environment for authentication
+            if git clone --depth 1 https://x-access-token:$GITHUB_TOKEN@github.com/eclipse-jdt/ls.git "$JDTLS_DIR/eclipse.jdt.ls" 2>&1; then
               echo "jdtls source cloned successfully"
               # Check for the launcher script
               if [ -f "$JDTLS_DIR/eclipse.jdt.ls/build/scripts/jdtls" ]; then
@@ -287,10 +290,9 @@ jobs:
             MAKE_LS_DIR="$HOME/.local/share/make-ls"
             mkdir -p "$MAKE_LS_DIR"
 
-            # Try to clone the make-ls repository
-            # The make-ls language server is typically part of a larger project
-            # We'll use a common implementation
-            if git clone --depth 1 https://github.com/olrz/make-ls.git "$MAKE_LS_DIR/make-ls" 2>&1; then
+            # Try to clone the make-ls repository with GitHub token authentication
+            # Use the GitHub token from the workflow environment for authentication
+            if git clone --depth 1 https://x-access-token:$GITHUB_TOKEN@github.com/olrz/make-ls.git "$MAKE_LS_DIR/make-ls" 2>&1; then
               echo "make-ls source cloned successfully"
               # Check if there's a binary or script
               if [ -f "$MAKE_LS_DIR/make-ls/make-ls" ]; then
