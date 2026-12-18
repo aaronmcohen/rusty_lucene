@@ -47,7 +47,7 @@ jobs:
           echo "Debug: github.event_name = ${{ github.event_name }}"
           echo "Debug: github.event.inputs.issue-number = ${{ github.event.inputs.issue-number }}"
           echo "Debug: github.event.issue.number = ${{ github.event.issue.number }}"
-          
+
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             ISSUE_NUMBER="${{ github.event.inputs.issue-number }}"
             echo "Debug: Using workflow_dispatch path, ISSUE_NUMBER = '$ISSUE_NUMBER'"
@@ -55,10 +55,10 @@ jobs:
             ISSUE_NUMBER="${{ github.event.issue.number }}"
             echo "Debug: Using issues event path, ISSUE_NUMBER = '$ISSUE_NUMBER'"
           fi
-          
+
           # Debug: show the resolved value
           echo "Debug: Final ISSUE_NUMBER value = '$ISSUE_NUMBER'"
-          
+
           if [ -z "$ISSUE_NUMBER" ]; then
             echo "::error::Could not determine issue number"
             exit 1
@@ -173,18 +173,18 @@ jobs:
           {
             "$schema": "https://opencode.ai/config.json",
             "providers": {
-              "curvebender": {
+              "openshift": {
                 "package": "@opencode/ai/providers/openai-compatible",
                 "settings": {
-                  "baseURL": "${INFERENCE_BASEURL}",
-                  "apiKey": "${INFERENCE_API_KEY}"
+                  "baseURL": "__INFERENCE_BASEURL__",
+                  "apiKey": "__INFERENCE_API_KEY__"
                 },
                 "models": {
-                  "granite-5-0-230b-preview-r261008a": {}
+                  "granite-4-2-30b": {}
                 }
               }
             },
-            "model": "curvebender/granite-5-0-230b-preview-r261008a"
+            "model": "openshift/granite-4-2-30b"
           }
           EOF
 
@@ -210,7 +210,7 @@ jobs:
           echo "================================================================"
 
           echo "Installing LSP language servers for OpenCode LSP support..."
-          
+
           # Install rust-analyzer for Rust files
           if ! command -v rust-analyzer &> /dev/null; then
             echo "Installing rust-analyzer via rustup..."
@@ -248,7 +248,7 @@ jobs:
             echo "HOME: ${HOME}"
             echo "Checking if cargo bin exists: $(ls -la "${HOME}/.cargo/bin" 2>/dev/null || echo 'cargo bin not found')"
           fi
-          
+
           # Install jdtls for Java files (optional)
           # Install from GitHub source as per project requirements (not downloaded binaries)
           if ! command -v jdtls &> /dev/null; then
@@ -271,14 +271,14 @@ jobs:
             echo "jdtls already installed: $(jdtls --version 2>/dev/null || echo 'not found')"
           fi
           echo "jdtls: $(command -v jdtls 2>/dev/null || echo 'not found')"
-          
+
           # Install bash-language-server for bash scripts
           if ! command -v bash-language-server &> /dev/null; then
             echo "Installing bash-language-server..."
             npm install -g bash-language-server
           fi
           echo "bash-language-server: $(bash-language-server --version 2>/dev/null || echo 'not found')"
-          
+
           # Install make-ls for Makefiles
           # Install from GitHub source as per project requirements (not npm binaries)
           # The make-ls package may not exist on npm, so we install from source
@@ -303,14 +303,14 @@ jobs:
           else
             echo "make-ls already installed: $(make-ls --version 2>/dev/null || echo 'not found')"
           fi
-          
+
           # Install yaml-language-server for YAML files
           if ! command -v yaml-language-server &> /dev/null; then
             echo "Installing yaml-language-server..."
             npm install -g yaml-language-server
           fi
           echo "yaml-language-server: $(yaml-language-server --version 2>/dev/null || echo 'not found')"
-          
+
           # Install vscode-json-language-server for JSON files
           # Install from GitHub source as per project requirements (not npm binaries)
           # The @vscode/json-language-server package does not exist on npm, so we install from source
@@ -319,7 +319,7 @@ jobs:
             # Clone the VS Code JSON language server from GitHub
             JSON_LS_DIR="$HOME/.local/share/vscode-json-language-server"
             mkdir -p "$JSON_LS_DIR"
-            
+
             # Try to clone the repository (using the official VS Code JSON language server)
             # The JSON language server is part of the vscode-langservers-extracted repository
             if git clone --depth 1 https://github.com/microsoft/vscode-json-languageservice.git "$JSON_LS_DIR/json-languageservice" 2>&1; then
@@ -335,7 +335,7 @@ jobs:
           else
             echo "vscode-json-language-server already installed: $(vscode-json-language-server --version 2>/dev/null || echo 'not found')"
           fi
-          
+
           # Additional debug output for LSP installation
           echo "================================================================"
           echo "DEBUG: LSP Installation Summary"
@@ -355,14 +355,14 @@ jobs:
         run: |
           ISSUE_NUMBER="${{ steps.issue.outputs.issue-number }}"
           CHANGE_NAME="${{ github.event.inputs.change-name }}"
-          
+
           if [ -n "$CHANGE_NAME" ]; then
             echo "change-name=$CHANGE_NAME" >> $GITHUB_OUTPUT
             exit 0
           fi
-          
+
           CHANGE_NAME=""
-          
+
           if [ -d "openspec/changes" ]; then
             for dir in openspec/changes/*/; do
               if [ -d "$dir" ]; then
@@ -374,7 +374,7 @@ jobs:
               fi
             done
           fi
-          
+
           if [ -z "$CHANGE_NAME" ]; then
             CHANGES_JSON=$(opencode session list --format json 2>/dev/null || echo '{"sessions": []}')
             if echo "$CHANGES_JSON" | grep -q "issue.*${ISSUE_NUMBER}"; then
@@ -384,12 +384,12 @@ jobs:
               fi
             fi
           fi
-          
+
           if [ -z "$CHANGE_NAME" ]; then
             echo "::error::Could not find associated OpenSpec change for Issue #${ISSUE_NUMBER}"
             exit 1
           fi
-          
+
           echo "change-name=$CHANGE_NAME" >> $GITHUB_OUTPUT
           echo "Found change: $CHANGE_NAME"
 
@@ -402,31 +402,31 @@ jobs:
           set -e
           CHANGE_NAME="${{ steps.find-change.outputs.change-name }}"
           ISSUE_NUMBER="${{ steps.issue.outputs.issue-number }}"
-          
+
           echo "Running OpenSpec Apply Change for: $CHANGE_NAME"
           echo "Issue: #$ISSUE_NUMBER"
-          
+
           # Use opencode run with --format json to get structured output
           # The change name is used as the session title for tracking
           opencode run \
             --title "Software Factory Apply Change - $CHANGE_NAME" \
             --auto \
             --standalone \
-            --model curvebender/granite-5-0-230b-preview-r261008a \
+            --model openshift/granite-4-2-30b \
             --format json \
             "Apply the changes from OpenSpec change '$CHANGE_NAME' to the repository." > /tmp/apply_output.json 2>/tmp/apply_stderr.txt || true
-          
+
           # Capture the exit code immediately
           APPLY_EXIT_CODE=$?
           echo "DEBUG: opencode apply exit code: $APPLY_EXIT_CODE"
-          
+
           # Show stderr if it exists
           if [ -f /tmp/apply_stderr.txt ]; then
             echo "DEBUG: opencode stderr content:"
             cat /tmp/apply_stderr.txt
             echo ""
           fi
-          
+
           # Show the output
           if [ -f /tmp/apply_output.json ]; then
             echo "DEBUG: opencode output size: $(wc -c < /tmp/apply_output.json) bytes"
@@ -434,7 +434,7 @@ jobs:
             head -c 500 /tmp/apply_output.json
             echo ""
           fi
-          
+
           echo "Apply complete"
 
       - name: Dispatch Sync Archive Workflow
@@ -457,21 +457,21 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           ISSUE_NUMBER="${{ steps.issue.outputs.issue-number }}"
-          
+
           echo "Debug: GITHUB_TOKEN length = ${#GITHUB_TOKEN}"
           echo "Updating GitHub Project status to 'In Review' for Issue #$ISSUE_NUMBER"
-          
+
           PROJECT_URL="${{ env.RUSTY_LUCENE_PROJECT_URL }}"
           echo "Debug: PROJECT_URL = $PROJECT_URL"
           PROJECT_ID=$(echo "$PROJECT_URL" | sed -n 's#.*/projects/\([0-9]*\)/.*#\1#p')
           echo "Debug: PROJECT_ID = $PROJECT_ID"
-          
+
           if [ -z "$PROJECT_ID" ]; then
             echo "::warning::Could not extract project ID from URL: $PROJECT_URL"
             echo "Skipping GitHub Project status update - project URL may be invalid"
             exit 0
           fi
-          
+
           # Check if the project exists (GitHub Projects Classic is deprecated)
           echo "Debug: Checking if project $PROJECT_ID exists..."
           PROJECT_RESPONSE=$(curl -s -o /dev/null -w "%{http_code}" \
@@ -479,7 +479,7 @@ jobs:
             -H "Accept: application/vnd.github+json" \
             "https://api.github.com/projects/$PROJECT_ID")
           echo "Debug: Project existence check HTTP status: $PROJECT_RESPONSE"
-          
+
           if [ "$PROJECT_RESPONSE" = "404" ]; then
             echo "::warning::GitHub Project with ID $PROJECT_ID not found (HTTP 404)."
             echo "This may be because:"
@@ -489,60 +489,60 @@ jobs:
             echo "Skipping GitHub Project status update - this is a non-critical feature."
             exit 0
           fi
-          
+
           if [ "$PROJECT_RESPONSE" != "200" ]; then
             echo "::warning::Unexpected HTTP status $PROJECT_RESPONSE when checking project existence"
             echo "Skipping GitHub Project status update due to unexpected API response"
             exit 0
           fi
-          
+
           echo "Debug: Project exists, proceeding with item lookup..."
           echo "Debug: Fetching project items for issue #$ISSUE_NUMBER"
           ITEMS=$(curl -s -H "Authorization: Bearer $GITHUB_TOKEN" \
             -H "Accept: application/vnd.github+json" \
             "https://api.github.com/projects/$PROJECT_ID/items?query=issue:$ISSUE_NUMBER")
           echo "Debug: ITEMS response = $ITEMS"
-          
+
           ITEM_ID=$(echo "$ITEMS" | grep -o '"id": [0-9]*' | head -1 | grep -o '[0-9]*')
           echo "Debug: ITEM_ID = $ITEM_ID"
-          
+
           if [ -z "$ITEM_ID" ]; then
             echo "::warning::Could not find project item for issue #$ISSUE_NUMBER (HTTP 404 - item may not exist in project)"
             echo "This is expected if the issue has not been added to the project yet."
             echo "Skipping GitHub Project status update - this is a non-critical feature."
             exit 0
           fi
-          
+
           echo "Debug: Fetching field config"
           FIELD_CONFIG=$(curl -s -H "Authorization: Bearer $GITHUB_TOKEN" \
             -H "Accept: application/vnd.github+json" \
             "https://api.github.com/projects/$PROJECT_ID/fields")
           echo "Debug: FIELD_CONFIG = $FIELD_CONFIG"
-          
+
           STATUS_FIELD_ID=$(echo "$FIELD_CONFIG" | grep -o '"id": "[^"]*"' | head -1 | cut -d'"' -f4)
           echo "Debug: STATUS_FIELD_ID = $STATUS_FIELD_ID"
-          
+
           if [ -z "$STATUS_FIELD_ID" ]; then
             echo "::warning::Could not determine status field ID from field config"
             echo "Project fields may have changed. Skipping status update."
             exit 0
           fi
-          
+
           echo "Debug: Fetching field options"
           FIELD_OPTIONS=$(curl -s -H "Authorization: Bearer $GITHUB_TOKEN" \
             -H "Accept: application/vnd.github+json" \
             "https://api.github.com/projects/$PROJECT_ID/fields/$STATUS_FIELD_ID")
           echo "Debug: FIELD_OPTIONS = $FIELD_OPTIONS"
-          
+
           IN_REVIEW_OPTION_ID=$(echo "$FIELD_OPTIONS" | grep -i "in review" | grep -o '"id": [0-9]*' | head -1 | grep -o '[0-9]*')
           echo "Debug: IN_REVIEW_OPTION_ID = $IN_REVIEW_OPTION_ID"
-          
+
           if [ -z "$IN_REVIEW_OPTION_ID" ]; then
             echo "::warning::Could not find 'In Review' option ID in field options"
             echo "Available field options may have changed. Skipping status update."
             exit 0
           fi
-          
+
           echo "Debug: Updating project item $ITEM_ID with status field $STATUS_FIELD_ID"
           UPDATE_RESPONSE=$(curl -s -w "\n%{http_code}" -X PATCH \
             -H "Authorization: Bearer $GITHUB_TOKEN" \
@@ -550,19 +550,19 @@ jobs:
             -H "Content-Type: application/json" \
             -d "{\"field_id\": \"$STATUS_FIELD_ID\", \"value\": {\"option_id\": $IN_REVIEW_OPTION_ID}}" \
             "https://api.github.com/projects/$PROJECT_ID/items/$ITEM_ID")
-          
+
           UPDATE_HTTP_CODE=$(echo "$UPDATE_RESPONSE" | tail -1)
           UPDATE_BODY=$(echo "$UPDATE_RESPONSE" | head -n -1)
           echo "Debug: Update response HTTP code: $UPDATE_HTTP_CODE"
           echo "Debug: Update response body: $UPDATE_BODY"
-          
+
           if [ "$UPDATE_HTTP_CODE" != "200" ] && [ "$UPDATE_HTTP_CODE" != "201" ]; then
             echo "::warning::Failed to update project item (HTTP $UPDATE_HTTP_CODE)"
             echo "This may be due to permission issues or API changes."
             echo "Skipping GitHub Project status update - this is a non-critical feature."
             exit 0
           fi
-          
+
           echo "✓ Updated project status to 'In Review'"
 
       - name: Summary
