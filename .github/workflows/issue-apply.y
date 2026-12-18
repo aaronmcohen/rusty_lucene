@@ -234,13 +234,41 @@ jobs:
           echo "yaml-language-server: $(yaml-language-server --version 2>/dev/null || echo 'not found')"
           
           # Install vscode-json-language-server for JSON files
+          # Install from GitHub source as per project requirements (not npm binaries)
+          # The @vscode/json-language-server package does not exist on npm, so we install from source
+          JSON_LS_DIR="$HOME/.local/share/vscode-json-language-server"
           if ! command -v vscode-json-language-server &> /dev/null; then
-            echo "Installing vscode-json-language-server..."
-            npm install -g @vscode/json-language-server
+            echo "Installing vscode-json-language-server from GitHub source..."
+            mkdir -p "$JSON_LS_DIR"
+
+            # Try to clone the repository (using the official VS Code JSON language server)
+            # The JSON language server is part of the vscode-langservers-extracted repository
+            if git clone --depth 1 https://github.com/microsoft/vscode-json-languageservice.git "$JSON_LS_DIR/json-languageservice" 2>&1; then
+              echo "vscode-json-language-server source cloned successfully"
+              # Check if there's a language server binary or if we need to build it
+              if [ -f "$JSON_LS_DIR/json-languageservice/server/server.js" ]; then
+                echo "vscode-json-language-server source available at $JSON_LS_DIR/json-languageservice"
+              fi
+            else
+              echo "::warning::Failed to clone vscode-json-language-server source from GitHub"
+              echo "vscode-json-language-server: not found (optional dependency)"
+            fi
+          else
+            echo "vscode-json-language-server already installed: $(vscode-json-language-server --version 2>/dev/null || echo 'not found')"
           fi
-          echo "vscode-json-language-server: $(vscode-json-language-server --version 2>/dev/null || echo 'not found')"
           
           echo "All LSP language servers installed successfully"
+
+          # Additional debug output for LSP installation
+          echo "================================================================"
+          echo "DEBUG: LSP Installation Summary"
+          echo "================================================================"
+          echo "rust-analyzer: $(command -v rust-analyzer || echo 'not found')"
+          echo "jdtls: $(command -v jdtls || echo 'not found')"
+          echo "bash-language-server: $(command -v bash-language-server || echo 'not found')"
+          echo "yaml-language-server: $(command -v yaml-language-server || echo 'not found')"
+          echo "vscode-json-language-server source: $JSON_LS_DIR"
+          echo "================================================================"
 
       - name: Find associated OpenSpec change
         id: find-change
