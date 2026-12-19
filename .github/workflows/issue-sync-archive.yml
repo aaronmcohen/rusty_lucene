@@ -150,6 +150,17 @@ jobs:
           fi
           echo "OpenCode CLI version: $(opencode --version)"
 
+      - name: Install OpenSpec CLI
+        shell: bash
+        run: |
+          if ! command -v openspec &> /dev/null; then
+            echo "Installing OpenSpec CLI via https://openspec.dev/install.sh..."
+            curl -sSf https://openspec.dev/install.sh | sh
+          else
+            echo "OpenSpec CLI already installed: $(openspec --version)"
+          fi
+          echo "OpenSpec CLI version: $(openspec --version)"
+
       - name: Find associated OpenSpec change
         id: find-change
         shell: bash
