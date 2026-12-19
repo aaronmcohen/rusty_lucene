@@ -224,7 +224,14 @@ jobs:
                   "apiKey": "__INFERENCE_API_KEY__"
                 },
                 "models": {
-                  "granite-4-2-30b": {}
+                  "granite-4-2-30b": {
+                    // CRITICAL FIX: Require finish_reason in OpenAI API responses.
+                    // The OpenAI Chat stream must include a finish_reason field
+                    // (e.g., "stop", "length", "content_filter") to properly
+                    // signal the end of the stream. Without this, opencode may
+                    // fail with "OpenAI Chat stream ended without finish_reason".
+                    "finishReason": "required"
+                  }
                 }
               }
             },
@@ -866,7 +873,13 @@ jobs:
         with:
           script: |
             const issueNumber = '${{ steps.issue.outputs.issue-number }}';
-            const analysisOutput = `${{ steps.evaluate-answerability.outputs.analysis }}`;
+            // CRITICAL FIX: Escape ${ sequences in analysis output to prevent
+            // JavaScript template literal interpolation errors.
+            // The analysis output may contain ${...} sequences from opencode
+            // (e.g., ${actions}, ${...}) which would be interpreted as template
+            // literal interpolation and cause SyntaxError.
+            const rawAnalysisOutput = `${{ steps.evaluate-answerability.outputs.analysis }}`;
+            const analysisOutput = rawAnalysisOutput.replace(/\$\{/g, '\\${');
 
             console.log("DEBUG: Updating issue #" + issueNumber + " with answered questions");
             console.log("DEBUG: Analysis output length:", analysisOutput.length);
