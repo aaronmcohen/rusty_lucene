@@ -353,7 +353,7 @@ jobs:
 
           # Always run OpenSpec Explore (no longer decide between explore/propose)
           ACTION_MODE="explore"
-          PROMPT="/openspec-explore Explore the GitHub Issue and identify blocking open questions. Once we align on the approach, immediately capture this into a new or existing change and write the proposal, design, specs, and tasks without asking for permission first."
+          PROMPT="/openspec-explore Explore the specification in this file and identify blocking non-obvious open questions. If there are no blocking non-obvious open questinos, immediately capture this into a new or existing change and write the proposal, design, specs, and tasks without asking for permission first."
           TITLE="Software Factory Explore - Issue #$ISSUE_NUMBER"
 
           echo "Action mode: $ACTION_MODE"
