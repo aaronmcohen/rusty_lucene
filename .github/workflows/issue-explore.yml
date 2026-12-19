@@ -94,6 +94,9 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -o pipefail
+          set +e
+
           ISSUE_NUMBER="${{ steps.issue.outputs.issue-number }}"
           PROJECT_URL="${{ env.RUSTY_LUCENE_PROJECT_URL }}"
 
@@ -119,10 +122,10 @@ jobs:
           echo ""
 
           if [ $ITEMS_EXIT -ne 0 ]; then
-            echo "::warning::Failed to list project items: $ITEMS_JSON"
-            echo "DEBUG: This may be because the project does not have items for this issue, or the API endpoint has changed."
-            echo "DEBUG: Skipping project status check."
-            echo "skip=true" >> $GITHUB_OUTPUT
+            echo "::warning::Failed to list project items (exit code $ITEMS_EXIT): $ITEMS_JSON"
+            echo "DEBUG: This may be because the token lacks 'read:project' scope, or the API endpoint has changed."
+            echo "DEBUG: Proceeding with explore workflow as a fallback (issue may or may not be in Backlog)."
+            echo "skip=false" >> $GITHUB_OUTPUT
             exit 0
           fi
 
@@ -159,7 +162,7 @@ jobs:
           echo ""
 
           if [ $ITEM_DETAILS_EXIT -ne 0 ]; then
-            echo "::warning::Failed to get item details: $ITEM_DETAILS"
+            echo "::warning::Failed to get item details (exit code $ITEM_DETAILS_EXIT): $ITEM_DETAILS"
             echo "DEBUG: Proceeding with explore workflow as a fallback."
             echo "skip=false" >> $GITHUB_OUTPUT
             exit 0
@@ -1182,7 +1185,7 @@ jobs:
           echo ""
 
           if [ $ITEMS_EXIT -ne 0 ]; then
-            echo "::warning::Failed to list project items: $ITEMS_JSON"
+            echo "::warning::Failed to list project items (exit code $ITEMS_EXIT): $ITEMS_JSON"
             echo "DEBUG: This may be because the project does not have items for this issue, or the API endpoint has changed."
             echo "DEBUG: Skipping project status update."
             exit 0
