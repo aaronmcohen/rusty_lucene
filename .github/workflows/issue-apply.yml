@@ -208,13 +208,27 @@ jobs:
       - name: Install OpenSpec CLI
         shell: bash
         run: |
+          echo "DEBUG: Starting OpenSpec CLI installation"
+          echo "DEBUG: Current PATH: $PATH"
+          echo "DEBUG: Checking for existing openspec..."
           if ! command -v openspec &> /dev/null; then
-            echo "Installing OpenSpec CLI via https://openspec.dev/install.sh..."
-            curl -sSf https://openspec.dev/install.sh | sh
+            echo "DEBUG: openspec not found, proceeding with installation"
+            echo "DEBUG: Downloading installer from https://openspec.dev/cli/install.sh"
+            curl -fsSL https://openspec.dev/cli/install.sh -o /tmp/openspec-install.sh 2>&1
+            echo "DEBUG: Download exit code: $?"
+            echo "DEBUG: Installer file size:"
+            ls -la /tmp/openspec-install.sh 2>&1 || true
+            echo "DEBUG: First few lines of installer:"
+            head -20 /tmp/openspec-install.sh 2>&1 || true
+            echo "DEBUG: Running installer..."
+            sh /tmp/openspec-install.sh 2>&1
+            echo "DEBUG: Installer exit code: $?"
           else
-            echo "OpenSpec CLI already installed: $(openspec --version)"
+            echo "DEBUG: openspec already installed: $(openspec --version)"
           fi
+          echo "DEBUG: Verifying installation..."
           echo "OpenSpec CLI version: $(openspec --version)"
+          echo "DEBUG: openspec location: $(command -v openspec)"
 
       - name: Install LSP Language Servers
         shell: bash
