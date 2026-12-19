@@ -113,7 +113,24 @@ jobs:
             "https://api.github.com/projects/$PROJECT_ID/items?per_page=100" 2>&1)
 
           # Check if the issue is in the project
-          ISSUE_IN_PROJECT=$(echo "$CLASSIC_ITEMS" | grep -o '"content_url": "[^"]*issues[^"]*"' | grep -c "$ISSUE_NUMBER" || echo "0")
+          # FIX: Use command substitution with proper trimming to avoid newline issues.
+          # grep -c outputs "0" with a trailing newline when no matches found, and the
+          # `|| echo "0"` fallback can produce unexpected whitespace. This caused the
+          # integer comparison `[ "$ISSUE_IN_PROJECT" -eq 0 ]` to fail with
+          # "integer expected" error.
+          ISSUE_IN_PROJECT=$(echo "$CLASSIC_ITEMS" | grep -o '"content_url": "[^"]*issues[^"]*"' | grep -c "$ISSUE_NUMBER" 2>/dev/null)
+          # Trim any whitespace/newlines from the result
+          ISSUE_IN_PROJECT=$(echo "$ISSUE_IN_PROJECT" | tr -d '[:space:]')
+          # Default to 0 if the variable is empty (e.g., grep found no matches)
+          ISSUE_IN_PROJECT=${ISSUE_IN_PROJECT:-0}
+
+          # ADDITIONAL DEBUG: Show the raw and trimmed values for troubleshooting
+          echo "DEBUG: Raw CLASSIC_ITEMS (first 500 chars):"
+          echo "$CLASSIC_ITEMS" | head -c 500
+          echo ""
+          echo "DEBUG: ISSUE_IN_PROJECT raw value: '$ISSUE_IN_PROJECT'"
+          echo "DEBUG: ISSUE_IN_PROJECT after trim: '$ISSUE_IN_PROJECT'"
+          echo "DEBUG: ISSUE_IN_PROJECT length: ${#ISSUE_IN_PROJECT}"
 
           if [ "$ISSUE_IN_PROJECT" -eq 0 ]; then
             echo "Issue #$ISSUE_NUMBER not found in project $PROJECT_ID"
