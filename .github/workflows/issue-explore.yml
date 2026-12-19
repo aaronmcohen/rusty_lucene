@@ -107,54 +107,66 @@ jobs:
 
           echo "Checking project $PROJECT_ID for issue #$ISSUE_NUMBER"
 
-          # Check if the issue is in the project using the classic Projects API
-          CLASSIC_ITEMS=$(curl -s -H "Authorization: Bearer $GITHUB_TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/projects/$PROJECT_ID/items?per_page=100" 2>&1)
+          # Use the new gh project CLI (Projects Beta API) instead of the deprecated classic API
+          # The classic API at https://api.github.com/projects/:id/items returns 404
+          # The gh project CLI uses the correct GraphQL/REST hybrid endpoint
+          ITEMS_JSON=$(gh project item-list "$PROJECT_ID" --owner "aaronmcohen" --query "issue:$ISSUE_NUMBER" --format json 2>&1)
+          ITEMS_EXIT=$?
 
-          # Check if the issue is in the project
-          # FIX: Use command substitution with proper trimming to avoid newline issues.
-          # grep -c outputs "0" with a trailing newline when no matches found, and the
-          # `|| echo "0"` fallback can produce unexpected whitespace. This caused the
-          # integer comparison `[ "$ISSUE_IN_PROJECT" -eq 0 ]` to fail with
-          # "integer expected" error.
-          ISSUE_IN_PROJECT=$(echo "$CLASSIC_ITEMS" | grep -o '"content_url": "[^"]*issues[^"]*"' | grep -c "$ISSUE_NUMBER" 2>/dev/null)
-          # Trim any whitespace/newlines from the result
-          ISSUE_IN_PROJECT=$(echo "$ISSUE_IN_PROJECT" | tr -d '[:space:]')
-          # Default to 0 if the variable is empty (e.g., grep found no matches)
-          ISSUE_IN_PROJECT=${ISSUE_IN_PROJECT:-0}
-
-          # ADDITIONAL DEBUG: Show the raw and trimmed values for troubleshooting
-          echo "DEBUG: Raw CLASSIC_ITEMS (first 500 chars):"
-          echo "$CLASSIC_ITEMS" | head -c 500
+          echo "DEBUG: gh project item-list exit code: $ITEMS_EXIT"
+          echo "DEBUG: Raw gh project item-list output:"
+          echo "$ITEMS_JSON"
           echo ""
-          echo "DEBUG: ISSUE_IN_PROJECT raw value: '$ISSUE_IN_PROJECT'"
-          echo "DEBUG: ISSUE_IN_PROJECT after trim: '$ISSUE_IN_PROJECT'"
-          echo "DEBUG: ISSUE_IN_PROJECT length: ${#ISSUE_IN_PROJECT}"
 
-          if [ "$ISSUE_IN_PROJECT" -eq 0 ]; then
+          if [ $ITEMS_EXIT -ne 0 ]; then
+            echo "::warning::Failed to list project items: $ITEMS_JSON"
+            echo "DEBUG: This may be because the project does not have items for this issue, or the API endpoint has changed."
+            echo "DEBUG: Skipping project status check."
+            echo "skip=true" >> $GITHUB_OUTPUT
+            exit 0
+          fi
+
+          # Count items for this issue
+          ITEM_COUNT=$(echo "$ITEMS_JSON" | jq length 2>/dev/null || echo "0")
+          echo "DEBUG: Found $ITEM_COUNT items for issue #$ISSUE_NUMBER"
+
+          if [ "$ITEM_COUNT" -eq 0 ]; then
             echo "Issue #$ISSUE_NUMBER not found in project $PROJECT_ID"
             echo "skip=true" >> $GITHUB_OUTPUT
             echo "Issue is not in the project, skipping explore workflow"
             exit 0
           fi
 
-          # Get the item ID for this issue
-          ITEM_ID=$(echo "$CLASSIC_ITEMS" | grep -o '"id": [0-9]*' | head -1 | grep -o '[0-9]*')
+          # Get the item ID from the first matching item
+          ITEM_ID=$(echo "$ITEMS_JSON" | jq -r '.[0].id' 2>/dev/null)
 
-          if [ -z "$ITEM_ID" ]; then
+          if [ -z "$ITEM_ID" ] || [ "$ITEM_ID" = "null" ]; then
             echo "Could not find item ID for issue #$ISSUE_NUMBER"
             echo "skip=true" >> $GITHUB_OUTPUT
             exit 0
           fi
 
-          # Get the item details to check the Status field
-          ITEM_DETAILS=$(curl -s -H "Authorization: Bearer $GITHUB_TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/projects/$PROJECT_ID/items/$ITEM_ID" 2>&1)
+          echo "DEBUG: Found item ID: $ITEM_ID"
+
+          # Get the item details to check the Status field using gh project item-edit
+          # We use item-edit with --format json to get the full item details
+          ITEM_DETAILS=$(gh project item-edit "$PROJECT_ID" --owner "aaronmcohen" --url "https://github.com/aaronmcohen/rusty_lucene/issues/$ISSUE_NUMBER" --format json 2>&1)
+          ITEM_DETAILS_EXIT=$?
+
+          echo "DEBUG: gh project item-edit exit code: $ITEM_DETAILS_EXIT"
+          echo "DEBUG: Raw gh project item-edit output:"
+          echo "$ITEM_DETAILS"
+          echo ""
+
+          if [ $ITEM_DETAILS_EXIT -ne 0 ]; then
+            echo "::warning::Failed to get item details: $ITEM_DETAILS"
+            echo "DEBUG: Proceeding with explore workflow as a fallback."
+            echo "skip=false" >> $GITHUB_OUTPUT
+            exit 0
+          fi
 
           # Check if the Status field is "Backlog"
-          # The classic API returns field values in a specific format
+          # The new API returns field values in a different format than the classic API
           if echo "$ITEM_DETAILS" | grep -qi '"name": *"Backlog"' || echo "$ITEM_DETAILS" | grep -qi '"value": *"Backlog"'; then
             echo "Issue #$ISSUE_NUMBER is in Backlog state, proceeding with explore workflow"
             echo "skip=false" >> $GITHUB_OUTPUT
