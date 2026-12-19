@@ -171,10 +171,8 @@ jobs:
             fs.writeFileSync('/tmp/issue_body.txt', issue.data.body || '');
             console.log('Wrote issue body to /tmp/issue_body.txt');
 
-      # OpenCode must be installed BEFORE "Determine content sufficiency" because
-      # that step calls `opencode run` to analyze the issue. Previously, OpenCode
-      # installation was after this step, which would cause a "command not found"
-      # error once the bash interpolation issue was fixed.
+      # OpenCode is installed before running OpenSpec Explore.
+      # The opencode run command analyzes the issue to generate proposal files.
       - name: Setup OpenCode for Red Hat OpenShift AI
         shell: bash
         env:
@@ -285,106 +283,7 @@ jobs:
           echo "Git status:"
           git status --short
 
-      - name: Determine content sufficiency
-        id: determine-sufficiency
-        shell: bash
-        env:
-          INFERENCE_BASEURL: ${{ env.INFERENCE_BASEURL }}
-          INFERENCE_API_KEY: ${{ env.INFERENCE_API_KEY }}
-        run: |
-          # Set +e to prevent script from exiting on opencode failure
-          set -o pipefail
-          set +e
-
-          ISSUE_NUMBER="${{ steps.issue.outputs.issue-number }}"
-          ISSUE_TITLE="${{ steps.issue-details.outputs.title }}"
-
-          echo "================================================================"
-          echo "DEBUG: Determine content sufficiency step started"
-          echo "DEBUG: Issue number: $ISSUE_NUMBER"
-          echo "DEBUG: Issue title: $ISSUE_TITLE"
-          echo "DEBUG: Issue body file: /tmp/issue_body.txt"
-          echo "================================================================"
-
-          # Read the issue body from the file written by the 'Write issue body to file' step.
-          # This avoids bash string interpolation of the issue body, which contains
-          # markdown with special characters (lines starting with "-", section
-          # symbols "§", quotes, parentheses) that bash would interpret as shell syntax.
-          ISSUE_BODY_FILE="/tmp/issue_body.txt"
-          if [ ! -f "$ISSUE_BODY_FILE" ]; then
-            echo "::error::Issue body file not found at $ISSUE_BODY_FILE"
-            exit 1
-          fi
-          ISSUE_BODY_SIZE=$(wc -c < "$ISSUE_BODY_FILE")
-          echo "DEBUG: Issue body file size: $ISSUE_BODY_SIZE bytes"
-          echo "DEBUG: First 200 chars of issue body:"
-          head -c 200 "$ISSUE_BODY_FILE" || true
-          echo ""
-          echo "================================================================"
-
-          # Write issue body to analysis file (copy, no sanitization needed since
-          # we're reading from a file, not interpolating into bash commands)
-          cp "$ISSUE_BODY_FILE" /tmp/issue_body_for_analysis.txt
-
-          echo "DEBUG: Wrote sanitized issue body to /tmp/issue_body_for_analysis.txt"
-          echo "DEBUG: File size: $(wc -c < /tmp/issue_body_for_analysis.txt) bytes"
-
-          # Show first 200 chars of the sanitized body for debugging
-          echo "DEBUG: First 200 chars of sanitized body:"
-          head -c 200 /tmp/issue_body_for_analysis.txt || true
-          echo ""
-          echo "================================================================"
-
-          # Run opencode to analyze if the issue has ambiguities
-          # Use a subshell with explicit error handling to prevent bash from
-          # interpreting any content from the issue body
-          # CRITICAL: Explicitly specify the model in the format provider/model
-          # to ensure we use Red Hat OpenShift AI inference, not the free service.
-          opencode run \
-            --title "Software Factory - Analyze Issue Sufficiency - #$ISSUE_NUMBER" \
-            --auto \
-            --standalone \
-            --model openshift/granite-4-2-30b \
-            --file /tmp/issue_body_for_analysis.txt \
-            "Analyze this GitHub Issue. Are there any blocking ambiguities, unclear requirements, or open questions that need clarification? Respond with only 'AMBIGUOUS' if issues need exploration, or 'CLEAR' if the requirements are well-defined and sufficient to propose concrete changes." > /tmp/sufficiency_analysis.txt 2>/tmp/sufficiency_stderr.txt
-
-          # Capture the exit code IMMEDIATELY after opencode runs
-          ANALYSIS_EXIT_CODE=$?
-          echo "DEBUG: opencode exit code: $ANALYSIS_EXIT_CODE"
-
-          # ADDITIONAL DEBUG: Show stderr content if it exists
-          if [ -f /tmp/sufficiency_stderr.txt ]; then
-            echo "DEBUG: opencode stderr content:"
-            cat /tmp/sufficiency_stderr.txt
-            echo ""
-          fi
-
-          # Read the analysis output
-          ANALYSIS_OUTPUT=$(cat /tmp/sufficiency_analysis.txt 2>/dev/null || echo "")
-
-          echo "DEBUG: Analysis output length: ${#ANALYSIS_OUTPUT}"
-          echo "DEBUG: Analysis output (first 300 chars): ${ANALYSIS_OUTPUT:0:300}"
-
-          # Determine sufficiency based on analysis output
-          # If opencode failed or returned unexpected output, default to exploration mode
-          if [ $ANALYSIS_EXIT_CODE -ne 0 ] || [ -z "$ANALYSIS_OUTPUT" ]; then
-            echo "DEBUG: Analysis failed (exit code: $ANALYSIS_EXIT_CODE) or empty output, defaulting to exploration mode"
-            echo "sufficient=false" >> $GITHUB_OUTPUT
-          elif echo "$ANALYSIS_OUTPUT" | grep -qi "AMBIGUOUS"; then
-            echo "DEBUG: Analysis found ambiguities, using exploration mode"
-            echo "sufficient=false" >> $GITHUB_OUTPUT
-          elif echo "$ANALYSIS_OUTPUT" | grep -qi "CLEAR"; then
-            echo "DEBUG: Analysis found clear requirements, using propose mode"
-            echo "sufficient=true" >> $GITHUB_OUTPUT
-          else
-            echo "DEBUG: Analysis output unclear, defaulting to exploration mode"
-            echo "sufficient=false" >> $GITHUB_OUTPUT
-          fi
-
-          echo "DEBUG: Final sufficiency decision: $(grep 'sufficient=' /tmp/sufficiency_analysis.txt 2>/dev/null || grep 'sufficient=' $GITHUB_OUTPUT)"
-
-
-      - name: Run OpenSpec Explore or Propose
+      - name: Run OpenSpec Explore
         id: openspec-action
         shell: bash
         env:
@@ -401,26 +300,15 @@ jobs:
           ISSUE_LABELS="${{ steps.issue-details.outputs.labels }}"
 
           echo "================================================================"
-          echo "DEBUG: Run OpenSpec Explore or Propose step started"
+          echo "DEBUG: Run OpenSpec Explore step started"
           echo "DEBUG: Issue number: $ISSUE_NUMBER"
           echo "DEBUG: Issue title: $ISSUE_TITLE"
-          echo "DEBUG: Issue body file: /tmp/issue_body.txt"
           echo "================================================================"
 
-          # Determine which action to run based on content sufficiency
-          IS_SUFFICIENT="${{ steps.determine-sufficiency.outputs.sufficient }}"
-
-          if [ "$IS_SUFFICIENT" = "true" ]; then
-            echo "Running OpenSpec Propose on Issue #$ISSUE_NUMBER (content is sufficient)"
-            ACTION_MODE="propose"
-            PROMPT="Propose a new OpenSpec change for this GitHub Issue. Create a complete proposal with design, specs, and tasks ready for implementation."
-            TITLE="Software Factory Propose - Issue #$ISSUE_NUMBER"
-          else
-            echo "Running OpenSpec Explore on Issue #$ISSUE_NUMBER (content is not sufficient)"
-            ACTION_MODE="explore"
-            PROMPT="Explore the GitHub Issue and identify blocking open questions."
-            TITLE="Software Factory Explore - Issue #$ISSUE_NUMBER"
-          fi
+          # Always run OpenSpec Explore (no longer decide between explore/propose)
+          ACTION_MODE="explore"
+          PROMPT="Explore the GitHub Issue and identify blocking open questions."
+          TITLE="Software Factory Explore - Issue #$ISSUE_NUMBER"
 
           echo "Action mode: $ACTION_MODE"
           echo "Title: $TITLE"
@@ -513,12 +401,67 @@ jobs:
           # Do NOT fail the step here - we want to continue to the fallback handling
           # The step will report success, but we track the failure in the output
 
+      - name: Check for generated proposal files
+        id: check-proposals
+        shell: bash
+        run: |
+          # Read the exit code from the file written by the previous step
+          # This is more reliable than using the step output directly
+          if [ -f /tmp/opencode_exit_code.txt ]; then
+            OPENSPEC_EXIT_CODE=$(grep "opencode-exit-code=" /tmp/opencode_exit_code.txt | cut -d= -f2)
+          else
+            OPENSPEC_EXIT_CODE="${{ steps.openspec-action.outputs.opencode-exit-code }}"
+          fi
+
+          # CRITICAL FIX: When reusing git branches with idempotent names, the proposal files
+          # may exist on the remote branch but not in the current working directory state.
+          # We need to check both the working directory AND the git index/HEAD for proposal files.
+          #
+          # First, check the working directory (local files generated by opencode in this run)
+          PROPOSAL_FILES=$(find openspec/changes -name "proposal.md" -type f 2>/dev/null | head -20)
+
+          # If no files found in working directory, check if we are on a branch that has proposal files
+          if [ -z "$PROPOSAL_FILES" ]; then
+            echo "DEBUG: No proposal files in working directory, checking git HEAD..."
+            # List files tracked by git at HEAD that match proposal.md
+            GIT_PROPOSAL_FILES=$(git ls-tree -r --name-only HEAD -- "openspec/changes/*proposal.md" 2>/dev/null | head -20)
+            if [ -n "$GIT_PROPOSAL_FILES" ]; then
+              echo "DEBUG: Found proposal files in git HEAD:"
+              echo "$GIT_PROPOSAL_FILES"
+              PROPOSAL_FILES="$GIT_PROPOSAL_FILES"
+            fi
+          fi
+
+          # If still no files, check the current branch's remote tracking branch
+          if [ -z "$PROPOSAL_FILES" ]; then
+            CURRENT_BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
+            if [ "$CURRENT_BRANCH" != "HEAD" ] && [ -n "$CURRENT_BRANCH" ]; then
+              echo "DEBUG: Checking remote tracking branch for proposal files..."
+              git fetch origin "$CURRENT_BRANCH" 2>/dev/null
+              REMOTE_PROPOSAL_FILES=$(git ls-tree -r --name-only "origin/$CURRENT_BRANCH" -- "openspec/changes/*proposal.md" 2>/dev/null | head -20)
+              if [ -n "$REMOTE_PROPOSAL_FILES" ]; then
+                echo "DEBUG: Found proposal files in remote branch:"
+                echo "$REMOTE_PROPOSAL_FILES"
+                PROPOSAL_FILES="$REMOTE_PROPOSAL_FILES"
+              fi
+            fi
+          fi
+
+          if [ -n "$PROPOSAL_FILES" ]; then
+            echo "has-proposals=true" >> $GITHUB_OUTPUT
+            echo "proposal-files=$PROPOSAL_FILES" >> $GITHUB_OUTPUT
+            echo "✓ Found proposal files:"
+            echo "$PROPOSAL_FILES"
+          else
+            echo "has-proposals=false" >> $GITHUB_OUTPUT
+            echo "No proposal files generated"
+          fi
+
       - name: Extract open questions from explore output
         id: extract-questions
-        # Only run extraction when in explore mode (not propose mode)
-        # Open questions are only relevant when exploring open questions,
-        # not when proposing new changes based on sufficient requirements.
-        if: steps.determine-sufficiency.outputs.sufficient == 'false'
+        # Only run extraction when proposal files are generated
+        # Open questions are extracted from the opencode explore output
+        if: steps.check-proposals.outputs.has-proposals == 'true'
         continue-on-error: true
         shell: bash
         run: |
@@ -744,10 +687,9 @@ jobs:
 
       - name: Evaluate question answerability
         id: evaluate-answerability
-        # Only run answerability evaluation when in explore mode (not propose mode)
-        # Question answerability is only relevant when exploring open questions,
-        # not when proposing new changes based on sufficient requirements.
-        if: steps.determine-sufficiency.outputs.sufficient == 'false'
+        # Only run answerability evaluation when proposal files are generated
+        # Question answerability is evaluated from the extracted open questions
+        if: steps.check-proposals.outputs.has-proposals == 'true'
         shell: bash
         env:
           INFERENCE_BASEURL: ${{ env.INFERENCE_BASEURL }}
@@ -872,10 +814,8 @@ jobs:
 
       - name: Update issue description with answers
         id: update-issue-with-answers
-        # Only run in explore mode (not propose mode)
-        # Answerability evaluation is only relevant when exploring open questions,
-        # not when proposing new changes based on sufficient requirements.
-        if: steps.determine-sufficiency.outputs.sufficient == 'false' && steps.evaluate-answerability.outputs.answerable == 'true'
+        # Only run when proposal files are generated and questions are answerable
+        if: steps.check-proposals.outputs.has-proposals == 'true' && steps.evaluate-answerability.outputs.answerable == 'true'
         uses: actions/github-script@v8
         with:
           script: |
@@ -955,8 +895,8 @@ jobs:
         # This step runs if the questions extraction produced empty results
         # but the exploration completed successfully. It ensures the user
         # is notified that the exploration finished but questions couldn't be extracted.
-        # Only run in explore mode (not propose mode).
-        if: steps.determine-sufficiency.outputs.sufficient == 'false' && steps.extract-questions.outputs.questions == '' && steps.openspec-action.outputs.opencode-exit-code == '0'
+        # Only run when proposal files are generated.
+        if: steps.check-proposals.outputs.has-proposals == 'true' && steps.extract-questions.outputs.questions == '' && steps.openspec-action.outputs.opencode-exit-code == '0'
         uses: actions/github-script@v8
         with:
           script: |
@@ -982,10 +922,8 @@ jobs:
             console.log("Posted fallback comment about questions extraction failure");
 
       - name: Post open questions as issue comment
-        # Only run this step when in explore mode (not propose mode)
-        # Open questions are only relevant when exploring open questions,
-        # not when proposing new changes based on sufficient requirements.
-        if: steps.determine-sufficiency.outputs.sufficient == 'false' && steps.extract-questions.outputs.questions != ''
+        # Only run this step when proposal files are generated and questions are available
+        if: steps.check-proposals.outputs.has-proposals == 'true' && steps.extract-questions.outputs.questions != ''
         uses: actions/github-script@v8
         with:
           script: |
@@ -1035,61 +973,7 @@ jobs:
             });
             console.log("Posted open questions comment");
 
-      - name: Check for generated proposal files
-        id: check-proposals
-        shell: bash
-        run: |
-          # Read the exit code from the file written by the previous step
-          # This is more reliable than using the step output directly
-          if [ -f /tmp/opencode_exit_code.txt ]; then
-            OPENSPEC_EXIT_CODE=$(grep "opencode-exit-code=" /tmp/opencode_exit_code.txt | cut -d= -f2)
-          else
-            OPENSPEC_EXIT_CODE="${{ steps.openspec-action.outputs.opencode-exit-code }}"
-          fi
 
-          # CRITICAL FIX: When reusing git branches with idempotent names, the proposal files
-          # may exist on the remote branch but not in the current working directory state.
-          # We need to check both the working directory AND the git index/HEAD for proposal files.
-          #
-          # First, check the working directory (local files generated by opencode in this run)
-          PROPOSAL_FILES=$(find openspec/changes -name "proposal.md" -type f 2>/dev/null | head -20)
-
-          # If no files found in working directory, check if we are on a branch that has proposal files
-          if [ -z "$PROPOSAL_FILES" ]; then
-            echo "DEBUG: No proposal files in working directory, checking git HEAD..."
-            # List files tracked by git at HEAD that match proposal.md
-            GIT_PROPOSAL_FILES=$(git ls-tree -r --name-only HEAD -- "openspec/changes/*proposal.md" 2>/dev/null | head -20)
-            if [ -n "$GIT_PROPOSAL_FILES" ]; then
-              echo "DEBUG: Found proposal files in git HEAD:"
-              echo "$GIT_PROPOSAL_FILES"
-              PROPOSAL_FILES="$GIT_PROPOSAL_FILES"
-            fi
-          fi
-
-          # If still no files, check the current branch's remote tracking branch
-          if [ -z "$PROPOSAL_FILES" ]; then
-            CURRENT_BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
-            if [ "$CURRENT_BRANCH" != "HEAD" ] && [ -n "$CURRENT_BRANCH" ]; then
-              echo "DEBUG: Checking remote tracking branch for proposal files..."
-              git fetch origin "$CURRENT_BRANCH" 2>/dev/null
-              REMOTE_PROPOSAL_FILES=$(git ls-tree -r --name-only "origin/$CURRENT_BRANCH" -- "openspec/changes/*proposal.md" 2>/dev/null | head -20)
-              if [ -n "$REMOTE_PROPOSAL_FILES" ]; then
-                echo "DEBUG: Found proposal files in remote branch:"
-                echo "$REMOTE_PROPOSAL_FILES"
-                PROPOSAL_FILES="$REMOTE_PROPOSAL_FILES"
-              fi
-            fi
-          fi
-
-          if [ -n "$PROPOSAL_FILES" ]; then
-            echo "has-proposals=true" >> $GITHUB_OUTPUT
-            echo "proposal-files=$PROPOSAL_FILES" >> $GITHUB_OUTPUT
-            echo "✓ Found proposal files:"
-            echo "$PROPOSAL_FILES"
-          else
-            echo "has-proposals=false" >> $GITHUB_OUTPUT
-            echo "No proposal files generated"
-          fi
 
       - name: Create branch for proposal and update issue description
         if: steps.check-proposals.outputs.has-proposals == 'true'
