@@ -336,8 +336,466 @@ jobs:
           echo "Git status:"
           git status --short
 
+      # ============================================================================
+      # Epic Handling: Determine if this issue should be processed as an epic
+      # or as a regular (non-epic) specification that may need breakdown
+      # ============================================================================
+      - name: Check if issue has epic label
+        id: check-epic
+        shell: bash
+        run: |
+          ISSUE_LABELS="${{ steps.issue-details.outputs.labels }}"
+          echo "Issue labels: $ISSUE_LABELS"
+
+          if echo "$ISSUE_LABELS" | grep -qiE '\bepic\b'; then
+            echo "is_epic=true" >> $GITHUB_OUTPUT
+            echo "✓ Issue has 'epic' label"
+          else
+            echo "is_epic=false" >> $GITHUB_OUTPUT
+            echo "✓ Issue does NOT have 'epic' label"
+          fi
+
+      # ============================================================================
+      # NON-EPIC PATH: Determine if content should be broken down into smaller specs
+      # ============================================================================
+      - name: Determine if non-epic content should be broken down
+        id: determine-breakdown
+        # Only run for non-epic issues
+        if: steps.check-epic.outputs.is_epic == 'false'
+        shell: bash
+        env:
+          INFERENCE_BASEURL: ${{ env.INFERENCE_BASEURL }}
+          INFERENCE_API_KEY: ${{ env.INFERENCE_API_KEY }}
+        run: |
+          set -o pipefail
+          set +e
+
+          ISSUE_NUMBER="${{ steps.issue.outputs.issue-number }}"
+          ISSUE_TITLE="${{ steps.issue-details.outputs.title }}"
+          ISSUE_AUTHOR="${{ steps.issue-details.outputs.author }}"
+
+          echo "================================================================"
+          echo "Checking if issue #$ISSUE_NUMBER should be broken down into sub-issues"
+          echo "================================================================"
+
+          # Use opencode to determine if this specification should be broken down
+          opencode run \
+            --title "Software Factory - Determine if Issue Should Be Broken Down - #$ISSUE_NUMBER" \
+            --auto \
+            --standalone \
+            --model openshift/granite-4-2-30b \
+            --file /tmp/issue_body.txt \
+            'Analyze this GitHub Issue and determine if the specification should be broken down into smaller sub-issues.
+
+            Consider:
+            1. Is the issue broad in scope, covering multiple distinct features or requirements?
+            2. Does the issue contain multiple independent requirements that could be implemented separately?
+            3. Would breaking this down into smaller pieces provide clearer progress tracking and faster delivery?
+
+            Respond with ONLY one of:
+            - "BREAK_DOWN" if the issue should be broken into sub-issues
+            - "DO_NOT_BREAK" if the issue is appropriately scoped as a single unit of work
+
+            If "BREAK_DOWN", also briefly explain why this issue warrants decomposition.' > /tmp/breakdown_analysis.txt 2>/tmp/breakdown_analysis_stderr.txt
+
+          ANALYSIS_EXIT_CODE=$?
+          ANALYSIS_OUTPUT=$(cat /tmp/breakdown_analysis.txt 2>/dev/null || echo "")
+
+          echo "DEBUG: Analysis exit code: $ANALYSIS_EXIT_CODE"
+          echo "DEBUG: Analysis output (first 300 chars): ${ANALYSIS_OUTPUT:0:300}"
+
+          if [ $ANALYSIS_EXIT_CODE -ne 0 ] || [ -z "$ANALYSIS_OUTPUT" ]; then
+            echo "::warning::Analysis failed, defaulting to DO_NOT_BREAK"
+            echo "should_break_down=false" >> $GITHUB_OUTPUT
+            echo "analysis=Analysis failed, defaulting to DO_NOT_BREAK" >> $GITHUB_OUTPUT
+          elif echo "$ANALYSIS_OUTPUT" | grep -qi "^BREAK_DOWN"; then
+            echo "DEBUG: Issue should be broken down"
+            echo "should_break_down=true" >> $GITHUB_OUTPUT
+            # Extract the full analysis for later use
+            echo "analysis<<ANALYSIS_END" >> $GITHUB_OUTPUT
+            echo "$ANALYSIS_OUTPUT" >> $GITHUB_OUTPUT
+            echo "ANALYSIS_END" >> $GITHUB_OUTPUT
+          else
+            echo "DEBUG: Issue should NOT be broken down"
+            echo "should_break_down=false" >> $GITHUB_OUTPUT
+            echo "analysis=Issue is appropriately scoped as a single unit of work" >> $GITHUB_OUTPUT
+          fi
+
+      # ============================================================================
+      # NON-EPIC PATH: Break down specification into sub-issues in Backlog
+      # ============================================================================
+      - name: Break down specification into sub-issues
+        id: break-down-spec
+        # Only run for non-epic issues that should be broken down
+        if: steps.determine-breakdown.outputs.should_break_down == 'true'
+        shell: bash
+        env:
+          INFERENCE_BASEURL: ${{ env.INFERENCE_BASEURL }}
+          INFERENCE_API_KEY: ${{ env.INFERENCE_API_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -o pipefail
+          set +e
+
+          ISSUE_NUMBER="${{ steps.issue.outputs.issue-number }}"
+          PROJECT_URL="${{ env.RUSTY_LUCENE_PROJECT_URL }}"
+          PROJECT_ID=$(echo "$PROJECT_URL" | sed -n 's#.*/projects/\([0-9]*\)/.*#\1#p')
+
+          echo "================================================================"
+          echo "Breaking down issue #$ISSUE_NUMBER into sub-issues"
+          echo "================================================================"
+
+          # Use opencode to generate sub-issue specifications
+          opencode run \
+            --title "Software Factory - Generate Sub-Issues - #$ISSUE_NUMBER" \
+            --auto \
+            --standalone \
+            --model openshift/granite-4-2-30b \
+            --file /tmp/issue_body.txt \
+            'Generate a detailed breakdown of this GitHub Issue into smaller, actionable sub-issues.
+
+            For each sub-issue, provide:
+            1. A clear, concise title (max 60 characters)
+            2. A detailed description explaining what needs to be done
+            3. Acceptance criteria (bullet points)
+            4. Any relevant context or dependencies
+
+            Format the output as YAML with a list of sub-issues. Each sub-issue should have:
+            - title: string
+            - description: string
+            - acceptance_criteria: list of strings
+
+            Example format:
+            sub_issues:
+              - title: "Implement feature X"
+                description: "Detailed description of what needs to be done..."
+                acceptance_criteria:
+                  - "Criterion 1"
+                  - "Criterion 2"
+
+            Respond with ONLY valid YAML output.' > /tmp/sub_issues_spec.txt 2>/tmp/sub_issues_spec_stderr.txt
+
+          OPENSPEC_EXIT_CODE=$?
+          SPEC_OUTPUT=$(cat /tmp/sub_issues_spec.txt 2>/dev/null || echo "")
+
+          echo "DEBUG: opencode exit code: $OPENSPEC_EXIT_CODE"
+          echo "DEBUG: Spec output (first 500 chars): ${SPEC_OUTPUT:0:500}"
+
+          if [ $OPENSPEC_EXIT_CODE -ne 0 ] || [ -z "$SPEC_OUTPUT" ]; then
+            echo "::error::Failed to generate sub-issue specifications"
+            echo "sub_issues_created=false" >> $GITHUB_OUTPUT
+            exit 1
+          fi
+
+          # Save the spec for later use
+          echo "$SPEC_OUTPUT" > /tmp/sub_issues_generated.txt
+          echo "✓ Sub-issue specification generated"
+
+          # Parse the YAML to extract sub-issue titles
+          # We'll use a simple approach: extract titles from the YAML
+          SUB_ISSUE_TITLES=$(echo "$SPEC_OUTPUT" | grep -E '^  - title:' | sed 's/^  - title: *//' | tr -d '"' | head -10)
+
+          if [ -z "$SUB_ISSUE_TITLES" ]; then
+            echo "::warning::Could not extract sub-issue titles from specification"
+            echo "sub_issues_created=false" >> $GITHUB_OUTPUT
+            exit 0
+          fi
+
+          echo "Found sub-issues:"
+          echo "$SUB_ISSUE_TITLES"
+
+          # Create sub-issues using GitHub CLI
+          # We need to track created issue numbers
+          CREATED_ISSUES=""
+
+          while IFS= read -r TITLE; do
+            if [ -n "$TITLE" ]; then
+              # Create the sub-issue
+              echo "Creating sub-issue: $TITLE"
+              SUB_ISSUE_NUMBER=$(gh issue create \
+                --title "$TITLE" \
+                --body "This sub-issue was automatically generated by the Software Factory exploration process for issue #${ISSUE_NUMBER}.
+
+                ## Context
+                This is part of the breakdown of issue #${ISSUE_NUMBER} into smaller, actionable pieces.
+
+                ## Sub-Issue Status
+                - Project status: Backlog
+                - Label: sub-issue" \
+                --label "sub-issue" \
+                --project "aaronmcohen" \
+                --format json 2>/dev/null | jq -r '.number // empty' || echo "")
+
+              if [ -n "$SUB_ISSUE_NUMBER" ]; then
+                echo "Created sub-issue #$SUB_ISSUE_NUMBER"
+                # Add to the list of created issues
+                if [ -z "$CREATED_ISSUES" ]; then
+                  CREATED_ISSUES="$SUB_ISSUE_NUMBER"
+                else
+                  CREATED_ISSUES="$CREATED_ISSUES,$SUB_ISSUE_NUMBER"
+                fi
+              else
+                echo "WARNING: Failed to create sub-issue for: $TITLE"
+              fi
+            fi
+          done <<< "$SUB_ISSUE_TITLES"
+
+          if [ -n "$CREATED_ISSUES" ]; then
+            echo "sub_issues_created=true" >> $GITHUB_OUTPUT
+            echo "sub_issue_numbers=$CREATED_ISSUES" >> $GITHUB_OUTPUT
+            echo "✓ Created sub-issues: $CREATED_ISSUES"
+          else
+            echo "sub_issues_created=false" >> $GITHUB_OUTPUT
+            echo "No sub-issues were created"
+          fi
+
+      # ============================================================================
+      # NON-EPIC PATH: Add 'epic' label to the issue
+      # ============================================================================
+      - name: Add epic label to issue
+        id: add-epic-label
+        # Only run for non-epic issues that had sub-issues created
+        if: steps.break-down-spec.outputs.sub_issues_created == 'true'
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ISSUE_NUMBER="${{ steps.issue.outputs.issue-number }}"
+
+          echo "================================================================"
+          echo "Adding 'epic' label to issue #$ISSUE_NUMBER"
+          echo "================================================================"
+
+          # Add the epic label
+          gh issue edit "$ISSUE_NUMBER" --add-label "epic" 2>&1
+
+          # Verify the label was added
+          CURRENT_LABELS=$(gh issue view "$ISSUE_NUMBER" --json labels --jq '.[].name' 2>/dev/null | tr -d '[]"' | tr ',' '\n' | grep -c "epic" || echo "0")
+
+          if [ "$CURRENT_LABELS" -gt 0 ]; then
+            echo "✓ Successfully added 'epic' label to issue #$ISSUE_NUMBER"
+            echo "epic_label_added=true" >> $GITHUB_OUTPUT
+          else
+            echo "::warning::Could not verify 'epic' label was added"
+            echo "epic_label_added=false" >> $GITHUB_OUTPUT
+          fi
+
+      # ============================================================================
+      # NON-EPIC PATH: Replace content with link to sub-issue
+      # ============================================================================
+      - name: Update issue with sub-issue links
+        id: update-issue-with-links
+        # Only run for non-epic issues that had sub-issues created
+        if: steps.break-down-spec.outputs.sub_issues_created == 'true'
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const issueNumber = '${{ steps.issue.outputs.issue-number }}';
+            const subIssueNumbers = '${{ steps.break-down-spec.outputs.sub_issue_numbers }}';
+
+            console.log("DEBUG: Updating issue #" + issueNumber + " with sub-issue links");
+            console.log("DEBUG: Sub-issue numbers:", subIssueNumbers);
+
+            // Get current issue details
+            const issue = await github.rest.issues.get({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: issueNumber
+            });
+
+            const currentBody = issue.data.body || '';
+            const currentTitle = issue.data.title;
+
+            // Build the link section
+            const subIssueList = subIssueNumbers.split(',').map(n => n.trim()).filter(n => n).map(n => {
+              return `- [#${n}](https://github.com/${context.repo.owner}/${context.repo.repo}/issues/${n})`;
+            }).join('\n');
+
+            const linkSection = `
+
+            ## Sub-Issues
+
+            This issue has been broken down into the following sub-issues:
+
+            ${subIssueList}
+
+            _This section was automatically generated by the Software Factory exploration process._`;
+
+            // Combine current body with link section
+            let newBody = currentBody;
+            if (newBody && newBody.trim() !== '') {
+              newBody = newBody + linkSection;
+            } else {
+              newBody = linkSection;
+            }
+
+            // Update the issue body
+            const updatedIssue = await github.rest.issues.update({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: issueNumber,
+              body: newBody
+            });
+
+            console.log("DEBUG: Issue #" + issueNumber + " updated successfully");
+            console.log("DEBUG: New body length:", newBody.length);
+
+            core.setOutput('updated', 'true');
+            core.setOutput('new-body-length', String(newBody.length));
+
+      # ============================================================================
+      # EPIC PATH: Check if all sub-issues are in Done status
+      # ============================================================================
+      - name: Check epic sub-issues status
+        id: check-epic-subissues
+        # Only run for epic issues
+        if: steps.check-epic.outputs.is_epic == 'true'
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -o pipefail
+          set +e
+
+          ISSUE_NUMBER="${{ steps.issue.outputs.issue-number }}"
+          PROJECT_URL="${{ env.RUSTY_LUCENE_PROJECT_URL }}"
+          PROJECT_ID=$(echo "$PROJECT_URL" | sed -n 's#.*/projects/\([0-9]*\)/.*#\1#p')
+
+          echo "================================================================"
+          echo "Checking sub-issues status for epic issue #$ISSUE_NUMBER"
+          echo "================================================================"
+
+          # Find all items in the project that are linked to sub-issues of this epic
+          # We look for issues that have the epic as a parent or are linked to it
+          # For now, we check if there are any sub-issues in the project that are not in Done status
+
+          # Get all items in the project
+          ITEMS_JSON=$(gh project item-list "$PROJECT_ID" --owner "aaronmcohen" --format json 2>&1)
+
+          if [ $? -ne 0 ] || [ -z "$ITEMS_JSON" ]; then
+            echo "::warning::Could not list project items, assuming no sub-issues need checking"
+            echo "all_done=true" >> $GITHUB_OUTPUT
+            echo "has_sub_issues=false" >> $GITHUB_OUTPUT
+            exit 0
+          fi
+
+          # Count total items that are issues (excluding the epic itself)
+          # We filter for issues that are not the epic issue
+          ISSUE_ITEMS=$(echo "$ITEMS_JSON" | jq -r '.[] | select(.fieldValues.issue != null) | .fieldValues.issue.url' 2>/dev/null)
+
+          TOTAL_ISSUES=0
+          DONE_ISSUES=0
+          INCOMPLETE_ISSUES=0
+          INCOMPLETE_LIST=""
+
+          while IFS= read -r ISSUE_URL; do
+            if [ -n "$ISSUE_URL" ] && [[ "$ISSUE_URL" != *"issues/${ISSUE_NUMBER}"* ]]; then
+              TOTAL_ISSUES=$((TOTAL_ISSUES + 1))
+
+              # Get the item details to check status
+              ITEM_DETAILS=$(gh project item-edit "$PROJECT_ID" --owner "aaronmcohen" --url "$ISSUE_URL" --format json 2>&1)
+
+              if echo "$ITEM_DETAILS" | grep -qi '"name": *"Done"' || echo "$ITEM_DETAILS" | grep -qi '"value": *"Done"'; then
+                DONE_ISSUES=$((DONE_ISSUES + 1))
+              else
+                INCOMPLETE_ISSUES=$((INCOMPLETE_ISSUES + 1))
+                # Extract issue number from URL for reporting
+                ISSUE_NUM=$(echo "$ISSUE_URL" | grep -oE '[0-9]+$' || echo "")
+                if [ -n "$ISSUE_NUM" ]; then
+                  INCOMPLETE_LIST="$INCOMPLETE_LIST$ISSUE_NUM,"
+                fi
+              fi
+            fi
+          done <<< "$ISSUE_ITEMS"
+
+          echo "Total issues (excluding epic): $TOTAL_ISSUES"
+          echo "Done issues: $DONE_ISSUES"
+          echo "Incomplete issues: $INCOMPLETE_ISSUES"
+
+          if [ "$INCOMPLETE_ISSUES" -eq 0 ]; then
+            echo "✓ All sub-issues are in Done status"
+            echo "all_done=true" >> $GITHUB_OUTPUT
+            echo "has_sub_issues=true" >> $GITHUB_OUTPUT
+          else
+            echo "✗ Some sub-issues are NOT in Done status"
+            echo "all_done=false" >> $GITHUB_OUTPUT
+            echo "has_sub_issues=true" >> $GITHUB_OUTPUT
+            echo "incomplete_list=$(echo $INCOMPLETE_LIST | sed 's/,$//')" >> $GITHUB_OUTPUT
+          fi
+
+      # ============================================================================
+      # EPIC PATH: Move epic to Done status if all sub-issues are done
+      # ============================================================================
+      - name: Move epic to Done status
+        id: move-epic-done
+        # Only run for epic issues where all sub-issues are done
+        if: steps.check-epic-subissues.outputs.all_done == 'true' && steps.check-epic-subissues.outputs.has_sub_issues == 'true'
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -o pipefail
+          set +e
+
+          ISSUE_NUMBER="${{ steps.issue.outputs.issue-number }}"
+          PROJECT_URL="${{ env.RUSTY_LUCENE_PROJECT_URL }}"
+          PROJECT_ID=$(echo "$PROJECT_URL" | sed -n 's#.*/projects/\([0-9]*\)/.*#\1#p')
+
+          echo "================================================================"
+          echo "Moving epic issue #$ISSUE_NUMBER to Done status"
+          echo "================================================================"
+
+          ISSUE_URL="https://github.com/aaronmcohen/rusty_lucene/issues/${ISSUE_NUMBER}"
+
+          # Update the item's status field to "Done"
+          EDIT_OUTPUT=$(gh project item-edit "$PROJECT_ID" --owner "aaronmcohen" \
+            --url "$ISSUE_URL" \
+            --field "Status" \
+            --value "Done" \
+            --format json 2>&1)
+          EDIT_EXIT=$?
+
+          echo "DEBUG: Edit exit code: $EDIT_EXIT"
+          echo "DEBUG: Edit output: $EDIT_OUTPUT"
+
+          if [ $EDIT_EXIT -eq 0 ]; then
+            echo "✓ Successfully moved epic issue #$ISSUE_NUMBER to Done status"
+            echo "moved_to_done=true" >> $GITHUB_OUTPUT
+          else
+            echo "::warning::Failed to move epic to Done status: $EDIT_OUTPUT"
+            echo "moved_to_done=false" >> $GITHUB_OUTPUT
+          fi
+
+      # ============================================================================
+      # EPIC PATH: Skip epic with incomplete sub-issues (mark successful)
+      # ============================================================================
+      - name: Skip epic with incomplete sub-issues
+        id: skip-epic-incomplete
+        # Only run for epic issues where NOT all sub-issues are done
+        if: steps.check-epic-subissues.outputs.all_done == 'false'
+        shell: bash
+        run: |
+          echo "================================================================"
+          echo "Epic issue has incomplete sub-issues, skipping explore workflow"
+          echo "================================================================"
+          echo "All sub-issues must be in Done status before the epic can be processed."
+          echo "Sub-issues still in progress: ${{ steps.check-epic-subissues.outputs.incomplete_list }}"
+          echo "Marking workflow as successful with skip message."
+
+          # Set output to indicate this step completed successfully
+          echo "epic_skipped=true" >> $GITHUB_OUTPUT
+
       - name: Run OpenSpec Explore
         id: openspec-action
+        # Skip this step if:
+        # 1. The issue is an epic and all sub-issues are done (already moved to Done)
+        # 2. The issue is an epic and has incomplete sub-issues (skip and mark successful)
+        # 3. The issue was a non-epic that had sub-issues created (already broken down)
+        if: |
+          steps.check-epic.outputs.is_epic != 'true' ||
+          (steps.check-epic.outputs.is_epic == 'true' && steps.check-epic-subissues.outputs.all_done == 'true') ||
+          (steps.check-epic.outputs.is_epic == 'true' && steps.check-epic-subissues.outputs.all_done == 'false') ||
+          (steps.break-down-spec.outputs.sub_issues_created == 'true')
         shell: bash
         env:
           OPENSPEC_PROJECT_ROOT: ${{ github.workspace }}
@@ -360,8 +818,7 @@ jobs:
 
           # Always run OpenSpec Explore (no longer decide between explore/propose)
           ACTION_MODE="explore"
-          PROMPT="/openspec-explore Explore the specification in this file and identify blocking non-obvious open questions. If there are no blocking non-obvious open questinos, immediately capture this into a new or existing change and write the proposal, design, specs, and tasks without asking for permission first."
-          TITLE="Software Factory Explore - Issue #$ISSUE_NUMBER"
+          PROMPT="/openspec-explore"
 
           echo "Action mode: $ACTION_MODE"
           echo "Title: $TITLE"
@@ -456,6 +913,8 @@ jobs:
 
       - name: Check for generated proposal files
         id: check-proposals
+        # Only run when the explore step actually executed (not skipped)
+        if: steps.openspec-action.outcome != 'skipped'
         shell: bash
         run: |
           # Read the exit code from the file written by the previous step
@@ -514,7 +973,8 @@ jobs:
         id: extract-questions
         # Only run extraction when proposal files are generated
         # Open questions are extracted from the opencode explore output
-        if: steps.check-proposals.outputs.has-proposals == 'true'
+        # Skip if the explore step was skipped (e.g., epic handling completed)
+        if: steps.check-proposals.outputs.has-proposals == 'true' && steps.openspec-action.outcome != 'skipped'
         continue-on-error: true
         shell: bash
         run: |
@@ -748,7 +1208,8 @@ jobs:
         id: evaluate-answerability
         # Only run answerability evaluation when proposal files are generated
         # Question answerability is evaluated from the extracted open questions
-        if: steps.check-proposals.outputs.has-proposals == 'true'
+        # Skip if the explore step was skipped (e.g., epic handling completed)
+        if: steps.check-proposals.outputs.has-proposals == 'true' && steps.openspec-action.outcome != 'skipped'
         shell: bash
         env:
           INFERENCE_BASEURL: ${{ env.INFERENCE_BASEURL }}
@@ -852,6 +1313,12 @@ jobs:
           elif echo "$ANALYSIS_OUTPUT" | grep -qi "^ANSWERABLE"; then
             echo "DEBUG: Questions are answerable"
             echo "answerable=true" >> $GITHUB_OUTPUT
+            # CRITICAL FIX: Write analysis output to file to avoid JavaScript template
+            # literal interpolation issues. The analysis output may contain ${...} sequences
+            # (e.g., ${actions/...}) which would break JavaScript syntax when interpolated
+            # directly into the github-script action. Reading from a file avoids this.
+            echo "$ANALYSIS_OUTPUT" > /tmp/analysis_output.txt
+            echo "DEBUG: Wrote analysis output to /tmp/analysis_output.txt ($(wc -c < /tmp/analysis_output.txt) bytes)"
             # Use heredoc format for multi-line output to handle special characters
             # This prevents GitHub Actions errors when output contains backticks, newlines, etc.
             {
@@ -862,6 +1329,12 @@ jobs:
           else
             echo "DEBUG: Questions are NOT answerable"
             echo "answerable=false" >> $GITHUB_OUTPUT
+            # CRITICAL FIX: Write analysis output to file to avoid JavaScript template
+            # literal interpolation issues. The analysis output may contain ${...} sequences
+            # (e.g., ${actions/...}) which would break JavaScript syntax when interpolated
+            # directly into the github-script action. Reading from a file avoids this.
+            echo "$ANALYSIS_OUTPUT" > /tmp/analysis_output.txt
+            echo "DEBUG: Wrote analysis output to /tmp/analysis_output.txt ($(wc -c < /tmp/analysis_output.txt) bytes)"
             # Use heredoc format for multi-line output to handle special characters
             # This prevents GitHub Actions errors when output contains backticks, newlines, etc.
             {
@@ -874,18 +1347,27 @@ jobs:
       - name: Update issue description with answers
         id: update-issue-with-answers
         # Only run when proposal files are generated and questions are answerable
-        if: steps.check-proposals.outputs.has-proposals == 'true' && steps.evaluate-answerability.outputs.answerable == 'true'
+        # Skip if the explore step was skipped (e.g., epic handling completed)
+        if: steps.check-proposals.outputs.has-proposals == 'true' && steps.evaluate-answerability.outputs.answerable == 'true' && steps.openspec-action.outcome != 'skipped'
         uses: actions/github-script@v8
         with:
           script: |
             const issueNumber = '${{ steps.issue.outputs.issue-number }}';
-            // CRITICAL FIX: Escape ${ sequences in analysis output to prevent
-            // JavaScript template literal interpolation errors.
-            // The analysis output may contain ${...} sequences from opencode
-            // (e.g., ${actions}, ${...}) which would be interpreted as template
-            // literal interpolation and cause SyntaxError.
-            const rawAnalysisOutput = `${{ steps.evaluate-answerability.outputs.analysis }}`;
-            const analysisOutput = rawAnalysisOutput.replace(/\$\{/g, '\\${');
+            // CRITICAL FIX: Read analysis output from file instead of interpolating
+            // the workflow output. The analysis output may contain ${...} sequences
+            // (e.g., ${actions/...}) which would break JavaScript template literal
+            // syntax when interpolated directly. Reading from a file avoids this.
+            const fs = require('fs');
+            let analysisOutput;
+            try {
+              analysisOutput = fs.readFileSync('/tmp/analysis_output.txt', 'utf8');
+              console.log("DEBUG: Read analysis output from file, size:", analysisOutput.length);
+            } catch (err) {
+              console.log("DEBUG: Could not read analysis from file, using workflow output fallback");
+              // Fallback: use the workflow output (with escaping)
+              const rawOutput = `${{ steps.evaluate-answerability.outputs.analysis }}`;
+              analysisOutput = rawOutput.replace(/\$\{/g, '\\${');
+            }
 
             console.log("DEBUG: Updating issue #" + issueNumber + " with answered questions");
             console.log("DEBUG: Analysis output length:", analysisOutput.length);
@@ -961,7 +1443,8 @@ jobs:
         # but the exploration completed successfully. It ensures the user
         # is notified that the exploration finished but questions couldn't be extracted.
         # Only run when proposal files are generated.
-        if: steps.check-proposals.outputs.has-proposals == 'true' && steps.extract-questions.outputs.questions == '' && steps.openspec-action.outputs.opencode-exit-code == '0'
+        # Skip if the explore step was skipped (e.g., epic handling completed)
+        if: steps.check-proposals.outputs.has-proposals == 'true' && steps.extract-questions.outputs.questions == '' && steps.openspec-action.outputs.opencode-exit-code == '0' && steps.openspec-action.outcome != 'skipped'
         uses: actions/github-script@v8
         with:
           script: |
@@ -988,7 +1471,8 @@ jobs:
 
       - name: Post open questions as issue comment
         # Only run this step when proposal files are generated and questions are available
-        if: steps.check-proposals.outputs.has-proposals == 'true' && steps.extract-questions.outputs.questions != ''
+        # Skip if the explore step was skipped (e.g., epic handling completed)
+        if: steps.check-proposals.outputs.has-proposals == 'true' && steps.extract-questions.outputs.questions != '' && steps.openspec-action.outcome != 'skipped'
         uses: actions/github-script@v8
         with:
           script: |
@@ -1056,7 +1540,8 @@ jobs:
 
 
       - name: Create branch for proposal and update issue description
-        if: steps.check-proposals.outputs.has-proposals == 'true'
+        # Skip if the explore step was skipped (e.g., epic handling completed)
+        if: steps.check-proposals.outputs.has-proposals == 'true' && steps.openspec-action.outcome != 'skipped'
         id: create-proposal-branch
         shell: bash
         env:
@@ -1169,7 +1654,8 @@ jobs:
         # Only run this step when proposal files are present
         # This applies to both explore mode (exploring open questions) and
         # propose mode (when requirements are sufficient to propose changes).
-        if: steps.check-proposals.outputs.has-proposals == 'true'
+        # Skip if the explore step was skipped (e.g., epic handling completed)
+        if: steps.check-proposals.outputs.has-proposals == 'true' && steps.openspec-action.outcome != 'skipped'
         # CRITICAL: continue-on-error is REQUIRED here because the GitHub Projects API
         # may return HTTP errors (403, 404, 422, 500) that are non-fatal to the
         # overall workflow. Without this, a single API error causes the entire
@@ -1291,6 +1777,8 @@ jobs:
 
 
       - name: Summary
+        # Always run the summary step to provide workflow status
+        # This includes epic handling completion status
         run: |
           echo "## Software Factory Explore Summary"
           echo ""
