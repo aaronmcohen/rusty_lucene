@@ -1465,98 +1465,51 @@ jobs:
           fi
 
       - name: Update issue description with answers
-        id: update-issue-with-answers
         # Only run when proposal files are generated and questions are answerable
         # Skip if the explore step was skipped (e.g., epic handling completed)
+        # CRITICAL: This step runs as a bash script instead of actions/github-script to
+        # avoid JavaScript template literal parsing issues. The analysis output may
+        # contain backticks (e.g., `references`) that break JavaScript template literals.
+        # Reading from a file and using Node.js string concatenation avoids this issue.
         if: steps.check-proposals.outputs.has-proposals == 'true' && steps.evaluate-answerability.outputs.answerable == 'true' && steps.openspec-action.outcome != 'skipped'
-        uses: actions/github-script@v8
-        with:
-          script: |
-            const issueNumber = '${{ steps.issue.outputs.issue-number }}';
-            // CRITICAL FIX: Read analysis output from file instead of interpolating
-            // the workflow output. The analysis output may contain ${...} sequences
-            // (e.g., ${actions/...}) which would break JavaScript template literal
-            // syntax when interpolated directly. Reading from a file avoids this.
-            const fs = require('fs');
-            let analysisOutput;
-            try {
-              analysisOutput = fs.readFileSync('/tmp/analysis_output.txt', 'utf8');
-              console.log("DEBUG: Read analysis output from file, size:", analysisOutput.length);
-            } catch (err) {
-              console.log("DEBUG: Could not read analysis from file, using workflow output fallback");
-              // Fallback: use the workflow output (with escaping)
-              const rawOutput = `${{ steps.evaluate-answerability.outputs.analysis }}`;
-              analysisOutput = rawOutput.replace(/\$\{/g, '\\${');
-            }
+        shell: bash
+        env:
+          ISSUE_NUMBER: '${{ steps.issue.outputs.issue-number }}'
+          GITHUB_REPOSITORY_OWNER: '${{ github.repository_owner }}'
+          GITHUB_REPOSITORY_NAME: '${{ github.event.repository.name }}'
+        run: |
+          set -o pipefail
+          set +e
 
-            console.log("DEBUG: Updating issue #" + issueNumber + " with answered questions");
-            console.log("DEBUG: Analysis output length:", analysisOutput.length);
+          echo "================================================================"
+          echo "DEBUG: Update issue description with answers"
+          echo "================================================================"
+          echo "DEBUG: ISSUE_NUMBER: $ISSUE_NUMBER"
+          echo "DEBUG: GITHUB_REPOSITORY_OWNER: $GITHUB_REPOSITORY_OWNER"
+          echo "DEBUG: GITHUB_REPOSITORY_NAME: $GITHUB_REPOSITORY_NAME"
 
-            // Get current issue details
-            const issue = await github.rest.issues.get({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              issue_number: issueNumber
-            });
+          # Ensure the script file exists
+          SCRIPT_FILE="$(pwd)/.github/scripts/update-issue-with-answers.js"
+          if [ ! -f "$SCRIPT_FILE" ]; then
+            echo "ERROR: Script file not found at $SCRIPT_FILE"
+            exit 1
+          fi
 
-            const currentBody = issue.data.body || '';
-            const currentTitle = issue.data.title;
+          echo "DEBUG: Script file exists: $SCRIPT_FILE"
+          echo "DEBUG: Script file size: $(wc -c < "$SCRIPT_FILE") bytes"
 
-            // Parse the analysis output to extract just the answers portion
-            // The analysis format is: ANSWERABLE\n\n<answers>
-            let answersSection = '';
-            const lines = analysisOutput.split('\n');
-            let foundAnswerable = false;
-            let capture = false;
+          # Execute the Node.js script
+          node "$SCRIPT_FILE"
+          SCRIPT_EXIT=$?
 
-            for (const line of lines) {
-              if (line.trim().toUpperCase() === 'ANSWERABLE') {
-                foundAnswerable = true;
-                capture = true;
-                continue;
-              }
-              if (capture) {
-                answersSection += line + '\n';
-              }
-            }
+          echo "DEBUG: Script exit code: $SCRIPT_EXIT"
 
-            // If we couldn't parse the format, use the full analysis
-            if (!foundAnswerable || answersSection.trim() === '') {
-              answersSection = analysisOutput;
-            }
-
-            // Build the answers section to append to the issue
-            const answeredSection = `
-
-            ## OpenSpec Explore - Answered Questions
-
-            The following open questions from the exploration can be answered using existing repository content or easily assumed:
-
-            ${answersSection.trim()}
-
-            _This section was automatically generated by the Software Factory exploration process to address resolvable questions._`;
-
-            // Combine current body with answers section
-            let newBody = currentBody;
-            if (newBody && newBody.trim() !== '') {
-              newBody = newBody + answeredSection;
-            } else {
-              newBody = answeredSection;
-            }
-
-            // Update the issue body
-            const updatedIssue = await github.rest.issues.update({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              issue_number: issueNumber,
-              body: newBody
-            });
-
-            console.log("DEBUG: Issue #" + issueNumber + " updated successfully");
-            console.log("DEBUG: New body length:", newBody.length);
-
-            core.setOutput('updated', 'true');
-            core.setOutput('new-body-length', String(newBody.length));
+          if [ $SCRIPT_EXIT -eq 0 ]; then
+            echo "Updated issue description with answers successfully"
+          else
+            echo "::error::Failed to update issue description with answers (exit code: $SCRIPT_EXIT)"
+            exit 1
+          fi
 
       - name: Post fallback comment if questions extraction failed
         # This step runs if the questions extraction produced empty results
