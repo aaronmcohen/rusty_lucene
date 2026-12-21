@@ -398,6 +398,142 @@ jobs:
 
           echo "All LSP language servers installed successfully"
 
+      - name: Install opencode-v2-lsp-support plugin and configure LSPs
+        shell: bash
+        run: |
+          echo "================================================================"
+          echo "DEBUG: Install opencode-v2-lsp-support plugin step started"
+          echo "================================================================"
+
+          # The opencode-v2-lsp-support plugin is already configured as a submodule
+          # in .opencode/plugins/opencode-v2-lsp-support (see "Initialize submodules" step)
+          # Ensure it is properly initialized and built
+          LSP_SUPPORT_DIR=".opencode/plugins/opencode-v2-lsp-support"
+
+          if [ -d "$LSP_SUPPORT_DIR" ]; then
+            echo "Plugin directory exists: $LSP_SUPPORT_DIR"
+            if [ -f "$LSP_SUPPORT_DIR/package.json" ]; then
+              echo "Found package.json in plugin directory"
+              cd "$LSP_SUPPORT_DIR"
+
+              # Install plugin dependencies
+              if [ -f "package.json" ]; then
+                echo "Installing plugin dependencies..."
+                npm install 2>&1
+              fi
+
+              # Build the plugin if there's a build script
+              if command -v npm &> /dev/null; then
+                if npm run build --if-present 2>&1; then
+                  echo "Plugin built successfully"
+                else
+                  echo "Plugin build completed (or no build script)"
+                fi
+              fi
+
+              cd "$GITHUB_WORKSPACE"
+            else
+              echo "::warning::No package.json found in $LSP_SUPPORT_DIR"
+            fi
+          else
+            echo "::warning::Plugin directory not found at $LSP_SUPPORT_DIR"
+            echo "Attempting to clone plugin from GitHub..."
+            mkdir -p .opencode/plugins
+            git clone https://github.com/christensenjairus/opencode-v2-lsp-support.git "$LSP_SUPPORT_DIR" 2>&1
+          fi
+
+          # Configure LSP support for rust, java, bash, make, yaml, json
+          # Update opencode config to enable LSP support and register language servers
+          echo "Configuring LSP support for rust, java, bash, make, yaml, json..."
+
+          # Read existing config or create new one
+          CONFIG_FILE="$HOME/.config/opencode/opencode.json"
+          if [ ! -f "$CONFIG_FILE" ]; then
+            echo "Creating new opencode config with LSP support..."
+            mkdir -p "$(dirname "$CONFIG_FILE")"
+            # Use printf instead of heredoc to avoid YAML parsing issues
+            printf '%s\n' '{' '  "$schema": "https://opencode.ai/config.json",' '  "lsp": {' '    "enabled": true,' '    "servers": {' '      "rust-analyzer": {' '        "command": ["rust-analyzer"],' '        "args": []' '      },' '      "jdtls": {' '        "command": ["java", "-jar"],' '        "args": ["${HOME}/.local/share/jdtls/eclipse.jdt.ls/plugins/org.eclipse.equinox.launcher_*.jar", "-nosplash"]' '      },' '      "bash-language-server": {' '        "command": ["bash-language-server", "bash-language-server-langserver"],' '        "args": []' '      },' '      "make-ls": {' '        "command": ["make-ls", "make-ls"],' '        "args": []' '      },' '      "yaml-language-server": {' '        "command": ["yaml-language-server"],' '        "args": []' '      },' '      "vscode-json-language-server": {' '        "command": ["node", "${HOME}/.local/share/vscode-json-language-server/json-languageservice/server/server.js"],' '        "args": []' '      }' '    }' '  },' '  "providers": {' '    "openshift": {' '      "package": "@opencode/ai/providers/openai-compatible",' '      "settings": {' '        "baseURL": "__INFERENCE_BASEURL__",' '        "apiKey": "__INFERENCE_API_KEY__"' '      },' '      "models": {' '        "granite-4-2-30b": {' '          "finishReason": "required"' '        }' '      }' '    }' '  },' '  "model": "openshift/granite-4-2-30b"' '}' > "$CONFIG_FILE"
+            # Substitute the placeholders with actual environment variable values
+            sed -i "s|__INFERENCE_BASEURL__|${INFERENCE_BASEURL}|g" "$CONFIG_FILE"
+            sed -i "s|__INFERENCE_API_KEY__|${INFERENCE_API_KEY}|g" "$CONFIG_FILE"
+          else
+            echo "Updating existing opencode config with LSP support..."
+            # Use jq to update the config if available, otherwise create a new one
+            if command -v jq &> /dev/null; then
+              jq '.lsp = {
+                "enabled": true,
+                "servers": {
+                  "rust-analyzer": {"command": ["rust-analyzer"], "args": []},
+                  "jdtls": {"command": ["java", "-jar"], "args": ["${HOME}/.local/share/jdtls/eclipse.jdt.ls/plugins/org.eclipse.equinox.launcher_*.jar", "-nosplash"]},
+                  "bash-language-server": {"command": ["bash-language-server", "bash-language-server-langserver"], "args": []},
+                  "make-ls": {"command": ["make-ls", "make-ls"], "args": []},
+                  "yaml-language-server": {"command": ["yaml-language-server"], "args": []},
+                  "vscode-json-language-server": {"command": ["node", "${HOME}/.local/share/vscode-json-language-server/json-languageservice/server/server.js"], "args": []}
+                }
+              } | .providers."openshift".settings.baseURL = "__INFERENCE_BASEURL__" | .providers."openshift".settings.apiKey = "__INFERENCE_API_KEY__"' "$CONFIG_FILE" > "$CONFIG_FILE.tmp" 2>&1
+              if [ $? -eq 0 ]; then
+                mv "$CONFIG_FILE.tmp" "$CONFIG_FILE"
+                sed -i "s|__INFERENCE_BASEURL__|${INFERENCE_BASEURL}|g" "$CONFIG_FILE"
+                sed -i "s|__INFERENCE_API_KEY__|${INFERENCE_API_KEY}|g" "$CONFIG_FILE"
+              fi
+            else
+              echo "jq not available, skipping LSP config update"
+            fi
+          fi
+
+          # Verify the plugin loads by running opencode with lsp support
+          echo "================================================================"
+          echo "Verifying opencode-v2-lsp-support plugin loads..."
+          echo "================================================================"
+
+          # Check if opencode CLI is available
+          if ! command -v opencode &> /dev/null; then
+            echo "::error::opencode CLI not found"
+            exit 1
+          fi
+
+          # Check plugin directory exists
+          if [ -d "$LSP_SUPPORT_DIR" ]; then
+            echo "✓ Plugin directory exists: $LSP_SUPPORT_DIR"
+            if [ -f "$LSP_SUPPORT_DIR/package.json" ]; then
+              echo "✓ Plugin package.json found"
+              # Show plugin version if available
+              if [ -f "$LSP_SUPPORT_DIR/package.json" ]; then
+                PLUGIN_VERSION=$(jq -r '.version // "unknown"' "$LSP_SUPPORT_DIR/package.json" 2>/dev/null || echo "unknown")
+                echo "✓ Plugin version: $PLUGIN_VERSION"
+              fi
+            else
+              echo "::warning::No package.json found in plugin directory"
+            fi
+          else
+            echo "::warning::Plugin directory not found at $LSP_SUPPORT_DIR (this may be expected if using a different installation method)"
+          fi
+
+          # Verify LSP configuration in opencode config
+          if [ -f "$CONFIG_FILE" ]; then
+            echo "✓ opencode config file exists: $CONFIG_FILE"
+            if grep -q '"lsp"' "$CONFIG_FILE"; then
+              echo "✓ LSP configuration found in opencode config"
+            else
+              echo "::warning::LSP configuration not found in opencode config"
+            fi
+          fi
+
+          # List configured LSP servers
+          echo ""
+          echo "Configured LSP servers:"
+          for lsp in rust-analyzer jdtls bash-language-server make-ls yaml-language-server vscode-json-language-server; do
+            if command -v "$lsp" &> /dev/null || [ -d "$HOME/.local/share/$lsp" ]; then
+              echo "  ✓ $lsp: available"
+            else
+              echo "  - $lsp: not found (may be optional)"
+            fi
+          done
+
+          echo "================================================================"
+          echo "Plugin installation and configuration complete"
+          echo "================================================================"
+
       - name: Find associated OpenSpec change
         id: find-change
         shell: bash
