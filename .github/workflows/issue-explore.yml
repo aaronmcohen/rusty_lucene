@@ -1668,7 +1668,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           ISSUE_NUMBER="${{ steps.issue.outputs.issue-number }}"
-          BRANCH_NAME="sf-propose-${ISSUE_NUMBER}"
+          BRANCH_NAME="spec-${ISSUE_NUMBER}"
 
           # Configure git for branching
           git config user.name "github-actions[bot]"

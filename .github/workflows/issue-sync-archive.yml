@@ -298,7 +298,7 @@ jobs:
         id: create-branch
         run: |
           CHANGE_NAME="${{ steps.find-change.outputs.change-name }}"
-          BRANCH_NAME="sf-archive-${CHANGE_NAME}-$(date +%s)"
+          BRANCH_NAME="spec-${{ steps.issue.outputs.issue-number }}"
           
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
