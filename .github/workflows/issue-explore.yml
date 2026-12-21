@@ -506,23 +506,23 @@ jobs:
 
           # Write Python parser script to file
           cat > /tmp/parse_sub_issues.py << 'PYEOF'
-import yaml
-import sys
+          import yaml
+          import sys
 
-try:
-    with open('/tmp/sub_issues_parsed.yaml', 'r') as f:
-        data = yaml.safe_load(f)
-    
-    issues = data.get('sub_issues', [])
-    for issue in issues:
-        title = issue.get('title', '').strip()
-        depends_on = issue.get('depends_on', [])
-        if title:
-            deps_str = ','.join(str(d) for d in depends_on) if depends_on else ''
-            print(f'{title}|{deps_str}')
-except Exception as e:
-    sys.exit(1)
-PYEOF
+          try:
+              with open('/tmp/sub_issues_parsed.yaml', 'r') as f:
+                  data = yaml.safe_load(f)
+
+              issues = data.get('sub_issues', [])
+              for issue in issues:
+                  title = issue.get('title', '').strip()
+                  depends_on = issue.get('depends_on', [])
+                  if title:
+                      deps_str = ','.join(str(d) for d in depends_on) if depends_on else ''
+                      print(f'{title}|{deps_str}')
+          except Exception as e:
+              sys.exit(1)
+          PYEOF
 
           # Use Python to parse YAML and extract titles with their dependencies
           PARSED_ISSUES=$(python3 /tmp/parse_sub_issues.py)
