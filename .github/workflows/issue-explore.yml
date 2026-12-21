@@ -734,6 +734,12 @@ jobs:
             echo "QUESTIONS_END"
           } >> $GITHUB_OUTPUT
 
+          # ALSO write questions to a file for use in github-script steps.
+          # This avoids template literal interpolation issues when the questions
+          # contain content like "actions/..." or other identifier-like patterns.
+          echo "$QUESTIONS_ESCAPED" > /tmp/questions_output.txt
+          echo "DEBUG: Wrote questions to /tmp/questions_output.txt ($(wc -c < /tmp/questions_output.txt) bytes)"
+
           # Verify the output was written correctly
           echo "DEBUG: GITHUB_OUTPUT contents after writing questions:"
           cat $GITHUB_OUTPUT
@@ -987,7 +993,22 @@ jobs:
         with:
           script: |
             const issueNumber = '${{ steps.issue.outputs.issue-number }}';
-            const questionsRaw = `${{ steps.extract-questions.outputs.questions }}`;
+
+            // CRITICAL FIX: Read questions from file instead of using output interpolation.
+            // The extracted questions may contain content like "actions/..." or other
+            // identifier-like patterns that break JavaScript template literals when
+            // interpolated via ${{ steps.extract-questions.outputs.questions }}.
+            // Reading from a file avoids this interpolation entirely.
+            const fs = require('fs');
+            let questionsRaw;
+            try {
+              questionsRaw = fs.readFileSync('/tmp/questions_output.txt', 'utf8');
+              console.log("DEBUG: Read questions from file, size:", questionsRaw.length);
+            } catch (err) {
+              console.log("DEBUG: Could not read questions from file, using fallback");
+              // Fallback: try the output variable (with escaping)
+              questionsRaw = `${{ steps.extract-questions.outputs.questions }}`;
+            }
 
             // ADDITIONAL DEBUG: Log the raw questions output for troubleshooting
             console.log("DEBUG: Raw questions output length:", questionsRaw.length);
