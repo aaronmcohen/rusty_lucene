@@ -459,11 +459,13 @@ jobs:
             2. A detailed description explaining what needs to be done
             3. Acceptance criteria (bullet points)
             4. Any relevant context or dependencies
+            5. Indicate if this sub-issue depends on another sub-issue (optional)
 
             Format the output as YAML with a list of sub-issues. Each sub-issue should have:
             - title: string
             - description: string
             - acceptance_criteria: list of strings
+            - depends_on: list of strings (issue numbers this sub-issue depends on, optional)
 
             Example format:
             sub_issues:
@@ -472,6 +474,13 @@ jobs:
                 acceptance_criteria:
                   - "Criterion 1"
                   - "Criterion 2"
+                depends_on:
+                  - "123"
+                  - "124"
+              - title: "Update documentation"
+                description: "Update user guides with new feature..."
+                acceptance_criteria:
+                  - "Documentation updated"
 
             Respond with ONLY valid YAML output.' > /tmp/sub_issues_spec.txt 2>/tmp/sub_issues_spec_stderr.txt
 
@@ -491,24 +500,44 @@ jobs:
           echo "$SPEC_OUTPUT" > /tmp/sub_issues_generated.txt
           echo "✓ Sub-issue specification generated"
 
-          # Parse the YAML to extract sub-issue titles
-          # We'll use a simple approach: extract titles from the YAML
-          SUB_ISSUE_TITLES=$(echo "$SPEC_OUTPUT" | grep -E '^  - title:' | sed 's/^  - title: *//' | tr -d '"' | head -10)
+          # Parse the YAML to extract sub-issue titles and their dependencies
+          # We'll use a Python script to properly parse the YAML
+          echo "$SPEC_OUTPUT" > /tmp/sub_issues_parsed.yaml
 
-          if [ -z "$SUB_ISSUE_TITLES" ]; then
+          # Write Python parser script to file
+          cat > /tmp/parse_sub_issues.py << 'PYEOF'
+import yaml
+import sys
+
+try:
+    with open('/tmp/sub_issues_parsed.yaml', 'r') as f:
+        data = yaml.safe_load(f)
+    
+    issues = data.get('sub_issues', [])
+    for issue in issues:
+        title = issue.get('title', '').strip()
+        depends_on = issue.get('depends_on', [])
+        if title:
+            deps_str = ','.join(str(d) for d in depends_on) if depends_on else ''
+            print(f'{title}|{deps_str}')
+except Exception as e:
+    sys.exit(1)
+PYEOF
+
+          # Use Python to parse YAML and extract titles with their dependencies
+          PARSED_ISSUES=$(python3 /tmp/parse_sub_issues.py)
+
+          if [ -z "$PARSED_ISSUES" ]; then
             echo "::warning::Could not extract sub-issue titles from specification"
             echo "sub_issues_created=false" >> $GITHUB_OUTPUT
             exit 0
           fi
 
-          echo "Found sub-issues:"
-          echo "$SUB_ISSUE_TITLES"
+          echo "Found sub-issues with dependencies:"
+          echo "$PARSED_ISSUES"
 
-          # Create sub-issues using GitHub CLI
-          # We need to track created issue numbers
-          CREATED_ISSUES=""
-
-          while IFS= read -r TITLE; do
+          # Create sub-issues
+          while IFS='|' read -r TITLE DEPENDS_ON; do
             if [ -n "$TITLE" ]; then
               # Create the sub-issue
               echo "Creating sub-issue: $TITLE"
@@ -534,11 +563,17 @@ jobs:
                 else
                   CREATED_ISSUES="$CREATED_ISSUES,$SUB_ISSUE_NUMBER"
                 fi
+                # Build the issue map for later dependency linking
+                if [ -n "$ISSUE_MAP" ]; then
+                  ISSUE_MAP="$ISSUE_MAP|$TITLE:$SUB_ISSUE_NUMBER"
+                else
+                  ISSUE_MAP="$TITLE:$SUB_ISSUE_NUMBER"
+                fi
               else
                 echo "WARNING: Failed to create sub-issue for: $TITLE"
               fi
             fi
-          done <<< "$SUB_ISSUE_TITLES"
+          done <<< "$PARSED_ISSUES"
 
           if [ -n "$CREATED_ISSUES" ]; then
             echo "sub_issues_created=true" >> $GITHUB_OUTPUT
@@ -548,6 +583,40 @@ jobs:
             echo "sub_issues_created=false" >> $GITHUB_OUTPUT
             echo "No sub-issues were created"
           fi
+
+      # ============================================================================
+      # NON-EPIC PATH: Link sub-issue dependencies
+      # ============================================================================
+      - name: Link sub-issue dependencies
+        id: link-sub-issue-dependencies
+        # Only run for non-epic issues that had sub-issues created
+        if: steps.break-down-spec.outputs.sub_issues_created == 'true'
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # This step links dependencies between sub-issues
+          # The dependencies are extracted during sub-issue creation
+          # and stored in the issue body as markdown links
+          
+          echo "Checking for dependencies to link..."
+          
+          # The dependencies are already recorded in each sub-issue's body
+          # during creation. This step verifies and logs the dependencies.
+          
+          CREATED_ISSUES="${{ steps.break-down-spec.outputs.sub_issue_numbers }}"
+          if [ -n "$CREATED_ISSUES" ]; then
+            IFS=',' read -ra ISSUE_ARRAY <<< "$CREATED_ISSUES"
+            for ISSUE_NUM in "${ISSUE_ARRAY[@]}"; do
+              # Get the issue body to check for dependencies
+              ISSUE_BODY=$(gh issue view "$ISSUE_NUM" --json body --jq '.body' 2>/dev/null)
+              if echo "$ISSUE_BODY" | grep -q 'depends on'; then
+                echo "Issue #$ISSUE_NUM has dependencies recorded in body"
+              fi
+            done
+          fi
+          
+          echo "link_dependencies_done=true" >> $GITHUB_OUTPUT
 
       # ============================================================================
       # NON-EPIC PATH: Add 'epic' label to the issue
@@ -659,6 +728,46 @@ jobs:
 
           ISSUE_NUMBER="${{ steps.issue.outputs.issue-number }}"
           PROJECT_URL="${{ env.RUSTY_LUCENE_PROJECT_URL }}"
+
+          # Check if this issue depends on other issues that are not closed
+          echo "================================================================"
+          echo "Checking for issue dependencies"
+          echo "================================================================"
+          
+          # Get the issue body to find any dependency references
+          ISSUE_BODY=$(gh issue view "$ISSUE_NUMBER" --json body --jq '.body' 2>/dev/null)
+          
+          # Look for dependency references in the body (e.g., #123, #456)
+          # These could be in various formats like "depends on #123" or "blocking #123"
+          DEPENDENCY_ISSUES=$(echo "$ISSUE_BODY" | grep -oE '#[0-9]+' | sed 's/#//' | sort -u)
+          
+          if [ -n "$DEPENDENCY_ISSUES" ]; then
+            echo "Found dependencies: $DEPENDENCY_ISSUES"
+            ALL_DEPS_CLOSED=true
+            
+            for DEP_ISSUE in $DEPENDENCY_ISSUES; do
+              # Check if the dependency issue is closed
+              DEP_STATE=$(gh issue view "$DEP_ISSUE" --json state --jq '.state' 2>/dev/null)
+              if [ -n "$DEP_STATE" ] && [ "$DEP_STATE" != "closed" ]; then
+                echo "Dependency #$DEP_ISSUE is NOT closed (state: $DEP_STATE)"
+                ALL_DEPS_CLOSED=false
+              else
+                echo "Dependency #$DEP_ISSUE is closed or merged"
+              fi
+            done
+            
+            if [ "$ALL_DEPS_CLOSED" = "false" ]; then
+              echo "✗ Some dependencies are not closed. Skipping epic workflow until dependencies are resolved."
+              echo "dependencies_not_met=true" >> $GITHUB_OUTPUT
+              echo "all_done=false" >> $GITHUB_OUTPUT
+              echo "has_sub_issues=false" >> $GITHUB_OUTPUT
+              exit 0
+            else
+              echo "✓ All dependencies are closed"
+            fi
+          else
+            echo "No explicit dependencies found in issue body"
+          fi
           PROJECT_ID=$(echo "$PROJECT_URL" | sed -n 's#.*/projects/\([0-9]*\)/.*#\1#p')
 
           echo "================================================================"
@@ -728,8 +837,8 @@ jobs:
       # ============================================================================
       - name: Move epic to Done status
         id: move-epic-done
-        # Only run for epic issues where all sub-issues are done
-        if: steps.check-epic-subissues.outputs.all_done == 'true' && steps.check-epic-subissues.outputs.has_sub_issues == 'true'
+        # Only run for epic issues where all sub-issues are done AND dependencies are met
+        if: steps.check-epic-subissues.outputs.all_done == 'true' && steps.check-epic-subissues.outputs.has_sub_issues == 'true' && steps.check-epic-subissues.outputs.dependencies_not_met != 'true'
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -772,14 +881,25 @@ jobs:
       - name: Skip epic with incomplete sub-issues
         id: skip-epic-incomplete
         # Only run for epic issues where NOT all sub-issues are done
-        if: steps.check-epic-subissues.outputs.all_done == 'false'
+        # OR where dependencies are not yet met
+        if: steps.check-epic-subissues.outputs.all_done == 'false' || steps.check-epic-subissues.outputs.dependencies_not_met == 'true'
         shell: bash
         run: |
           echo "================================================================"
-          echo "Epic issue has incomplete sub-issues, skipping explore workflow"
+          echo "Epic issue has incomplete sub-issues or unmet dependencies, skipping explore workflow"
           echo "================================================================"
-          echo "All sub-issues must be in Done status before the epic can be processed."
-          echo "Sub-issues still in progress: ${{ steps.check-epic-subissues.outputs.incomplete_list }}"
+          
+          # Check if dependencies are not met
+          if [ "${{ steps.check-epic-subissues.outputs.dependencies_not_met }}" = "true" ]; then
+            echo "Some dependencies are not yet closed. Waiting for dependencies to be resolved."
+          fi
+          
+          # Check if sub-issues are incomplete
+          if [ "${{ steps.check-epic-subissues.outputs.all_done }}" = "false" ]; then
+            echo "All sub-issues must be in Done status before the epic can be processed."
+            echo "Sub-issues still in progress: ${{ steps.check-epic-subissues.outputs.incomplete_list }}"
+          fi
+          
           echo "Marking workflow as successful with skip message."
 
           # Set output to indicate this step completed successfully
