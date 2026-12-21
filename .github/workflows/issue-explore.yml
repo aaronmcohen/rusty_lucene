@@ -1592,70 +1592,51 @@ jobs:
       - name: Post open questions as issue comment
         # Only run this step when proposal files are generated and questions are available
         # Skip if the explore step was skipped (e.g., epic handling completed)
+        # CRITICAL: This step runs as a bash script instead of actions/github-script to
+        # avoid JavaScript template literal parsing issues. The extracted questions may
+        # contain content like "actions/..." or other identifier-like patterns that break
+        # JavaScript template literals when interpolated. Reading from a file and using
+        # Node.js string concatenation avoids this issue.
         if: steps.check-proposals.outputs.has-proposals == 'true' && steps.extract-questions.outputs.questions != '' && steps.openspec-action.outcome != 'skipped'
-        uses: actions/github-script@v8
-        with:
-          script: |
-            const issueNumber = '${{ steps.issue.outputs.issue-number }}';
+        shell: bash
+        env:
+          ISSUE_NUMBER: '${{ steps.issue.outputs.issue-number }}'
+          GITHUB_REPOSITORY_OWNER: '${{ github.repository_owner }}'
+          GITHUB_REPOSITORY_NAME: '${{ github.event.repository.name }}'
+        run: |
+          set -o pipefail
+          set +e
 
-            // CRITICAL FIX: Read questions from file instead of using output interpolation.
-            // The extracted questions may contain content like "actions/..." or other
-            // identifier-like patterns that break JavaScript template literals when
-            // interpolated via ${{ steps.extract-questions.outputs.questions }}.
-            // Reading from a file avoids this interpolation entirely.
-            const fs = require('fs');
-            let questionsRaw;
-            try {
-              questionsRaw = fs.readFileSync('/tmp/questions_output.txt', 'utf8');
-              console.log("DEBUG: Read questions from file, size:", questionsRaw.length);
-            } catch (err) {
-              console.log("DEBUG: Could not read questions from file, using fallback");
-              // Fallback: try the output variable (with escaping)
-              questionsRaw = `${{ steps.extract-questions.outputs.questions }}`;
-            }
+          echo "================================================================"
+          echo "DEBUG: Post open questions as issue comment"
+          echo "================================================================"
+          echo "DEBUG: ISSUE_NUMBER: $ISSUE_NUMBER"
+          echo "DEBUG: GITHUB_REPOSITORY_OWNER: $GITHUB_REPOSITORY_OWNER"
+          echo "DEBUG: GITHUB_REPOSITORY_NAME: $GITHUB_REPOSITORY_NAME"
 
-            // ADDITIONAL DEBUG: Log the raw questions output for troubleshooting
-            console.log("DEBUG: Raw questions output length:", questionsRaw.length);
-            console.log("DEBUG: Raw questions first 300 chars:", questionsRaw.substring(0, 300));
-            console.log("DEBUG: Raw questions last 200 chars:", questionsRaw.slice(-200));
+          # Ensure the script file exists
+          SCRIPT_FILE="$(pwd)/.github/scripts/post-questions-comment.js"
+          if [ ! -f "$SCRIPT_FILE" ]; then
+            echo "ERROR: Script file not found at $SCRIPT_FILE"
+            echo "Please ensure .github/scripts/post-questions-comment.js exists"
+            exit 1
+          fi
 
-            const questions = questionsRaw;
+          echo "DEBUG: Script file exists: $SCRIPT_FILE"
+          echo "DEBUG: Script file size: $(wc -c < "$SCRIPT_FILE") bytes"
 
-            // Debug: Log the questions being posted
-            console.log("DEBUG: Issue number:", issueNumber);
-            console.log("DEBUG: Questions length:", questions.length);
-            console.log("DEBUG: Questions preview:", questions.substring(0, 200));
+          # Execute the Node.js script
+          node "$SCRIPT_FILE"
+          SCRIPT_EXIT=$?
 
-            // Debug: Check for problematic characters that could break template literals
-            console.log("DEBUG: Questions contains backtick:", questions.includes('`'));
-            console.log("DEBUG: Questions contains dollar-brace:", questions.includes('${'));
-            console.log("DEBUG: Questions contains backslash:", questions.includes('\\'));
+          echo "DEBUG: Script exit code: $SCRIPT_EXIT"
 
-            // CRITICAL: Escape any remaining backticks and template literal sequences
-            // that may have slipped through. This is a defense-in-depth measure.
-            const escapedQuestions = questions
-              .replace(/\\/g, '\\\\')
-              .replace(/`/g, '\\`')
-              .replace(/\$\{/g, '\\${');
-
-            console.log("DEBUG: Escaped questions length:", escapedQuestions.length);
-
-            const body = `## OpenSpec Explore Results
-
-            The Software Factory exploration has identified the following open questions:
-
-            ${escapedQuestions}
-
-            Please review and provide clarification on these points so the development process can proceed.
-
-            _This comment was generated by the Software Factory exploration process._`;
-            await github.rest.issues.createComment({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              issue_number: issueNumber,
-              body: body
-            });
-            console.log("Posted open questions comment");
+          if [ $SCRIPT_EXIT -eq 0 ]; then
+            echo "Posted open questions comment successfully"
+          else
+            echo "::error::Failed to post open questions comment (exit code: $SCRIPT_EXIT)"
+            exit 1
+          fi
 
 
 
