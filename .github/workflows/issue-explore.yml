@@ -19,6 +19,10 @@ permissions:
 env:
   INFERENCE_BASEURL: ${{ vars.INFERENCE_BASEURL }}
   INFERENCE_API_KEY: ${{ secrets.INFERENCE_API_KEY }}
+  # NOTE: Project ID 3 does not exist for user aaronmcohen. This URL will fail with
+  # "GraphQL: Could not resolve to a ProjectV2 with the number 3." The workflow is designed
+  # to handle this gracefully and proceed with the explore workflow anyway.
+  # Update this URL if/when a GitHub Project is created for this repository.
   RUSTY_LUCENE_PROJECT_URL: "https://github.com/users/aaronmcohen/projects/3/views/1"
 
 jobs:
@@ -521,6 +525,12 @@ jobs:
           # We'll use a Python script to properly parse the YAML
           echo "$SPEC_OUTPUT" > /tmp/sub_issues_parsed.yaml
 
+          # DEBUG: Show the raw YAML content for troubleshooting
+          echo "DEBUG: Raw YAML content (first 1000 chars):"
+          head -c 1000 /tmp/sub_issues_parsed.yaml
+          echo ""
+          echo "DEBUG: YAML file size: $(wc -c < /tmp/sub_issues_parsed.yaml) bytes"
+
           # Write Python parser script to file
           cat > /tmp/parse_sub_issues.py << 'PYEOF'
           import yaml
@@ -530,25 +540,43 @@ jobs:
               with open('/tmp/sub_issues_parsed.yaml', 'r') as f:
                   data = yaml.safe_load(f)
 
-              issues = data.get('sub_issues', [])
+              # DEBUG: Print the parsed data structure
+              import json
+              print("DEBUG: Parsed YAML data type: " + str(type(data)), file=sys.stderr)
+              if data:
+                  print("DEBUG: Parsed YAML keys: " + str(list(data.keys()) if isinstance(data, dict) else "not a dict"), file=sys.stderr)
+
+              issues = data.get('sub_issues', []) if isinstance(data, dict) else []
+              print("DEBUG: Number of issues found: " + str(len(issues)), file=sys.stderr)
+
               for issue in issues:
-                  title = issue.get('title', '').strip()
-                  depends_on = issue.get('depends_on', [])
+                  title = issue.get('title', '').strip() if isinstance(issue, dict) else ''
+                  depends_on = issue.get('depends_on', []) if isinstance(issue, dict) else []
                   if title:
                       deps_str = ','.join(str(d) for d in depends_on) if depends_on else ''
                       print(f'{title}|{deps_str}')
           except Exception as e:
+              print("DEBUG: Parser exception: " + str(e), file=sys.stderr)
               sys.exit(1)
           PYEOF
 
           # Use Python to parse YAML and extract titles with their dependencies
-          PARSED_ISSUES=$(python3 /tmp/parse_sub_issues.py)
+          PARSED_ISSUES=$(python3 /tmp/parse_sub_issues.py 2>&1)
+          PARSER_EXIT=$?
+          echo "DEBUG: Parser exit code: $PARSER_EXIT"
+          echo "DEBUG: Parser output:"
+          echo "$PARSED_ISSUES"
 
-          if [ -z "$PARSED_ISSUES" ]; then
+          # Extract only the title|deps lines (skip DEBUG lines)
+          ISSUE_LINES=$(echo "$PARSED_ISSUES" | grep -E '^[^|]*\|.+$' || true)
+
+          if [ -z "$ISSUE_LINES" ]; then
             echo "::warning::Could not extract sub-issue titles from specification"
             echo "sub_issues_created=false" >> $GITHUB_OUTPUT
             exit 0
           fi
+
+          PARSED_ISSUES="$ISSUE_LINES"
 
           echo "Found sub-issues with dependencies:"
           echo "$PARSED_ISSUES"
