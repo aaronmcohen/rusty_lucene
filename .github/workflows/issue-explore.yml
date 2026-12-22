@@ -519,9 +519,31 @@ jobs:
           echo "$SPEC_OUTPUT" > /tmp/sub_issues_generated.txt
           echo "✓ Sub-issue specification generated"
 
+          # CRITICAL FIX: Strip markdown code block syntax from the spec output
+          # The opencode agent may wrap YAML output in markdown code blocks (```yaml ... ```).
+          # The Python YAML parser cannot handle these markdown delimiters, causing:
+          # "found character '`' that cannot start any token"
+          # We strip the markdown code block delimiters before saving to the YAML file.
+          CLEAN_SPEC_OUTPUT="$SPEC_OUTPUT"
+
+          # Check if the output starts with a markdown code block fence
+          if echo "$CLEAN_SPEC_OUTPUT" | grep -q '^```'; then
+            echo "DEBUG: Detected markdown code block in spec output, stripping delimiters..."
+            # Remove leading ```yaml or ``` markers and trailing ``` markers
+            # Use sed to strip the code block delimiters
+            CLEAN_SPEC_OUTPUT=$(echo "$CLEAN_SPEC_OUTPUT" | sed -E '1s/^```(yaml)?[[:space:]]*//; $s/^```[[:space:]]*$//')
+            echo "DEBUG: Stripped markdown code block delimiters"
+          fi
+
+          # Also strip any trailing newlines that might be left after stripping
+          CLEAN_SPEC_OUTPUT=$(echo "$CLEAN_SPEC_OUTPUT" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+
+          echo "DEBUG: Clean spec output (first 500 chars): ${CLEAN_SPEC_OUTPUT:0:500}"
+          echo "DEBUG: Clean spec output size: $(echo -n "$CLEAN_SPEC_OUTPUT" | wc -c) bytes"
+
           # Parse the YAML to extract sub-issue titles and their dependencies
           # We'll use a Python script to properly parse the YAML
-          echo "$SPEC_OUTPUT" > /tmp/sub_issues_parsed.yaml
+          echo "$CLEAN_SPEC_OUTPUT" > /tmp/sub_issues_parsed.yaml
 
           # DEBUG: Show the raw YAML content for troubleshooting
           echo "DEBUG: Raw YAML content (first 1000 chars):"
