@@ -524,14 +524,26 @@ jobs:
           # The Python YAML parser cannot handle these markdown delimiters, causing:
           # "found character '`' that cannot start any token"
           # We strip the markdown code block delimiters before saving to the YAML file.
-          CLEAN_SPEC_OUTPUT="$SPEC_OUTPUT"
+          CLEAN_SPEC_FILE="/tmp/sub_issues_clean.txt"
+          echo "$SPEC_OUTPUT" > "$CLEAN_SPEC_FILE"
 
           # Check if the output starts with a markdown code block fence
-          if echo "$CLEAN_SPEC_OUTPUT" | grep -q '^```'; then
+          if head -1 "$CLEAN_SPEC_FILE" | grep -q '^```'; then
             echo "DEBUG: Detected markdown code block in spec output, stripping delimiters..."
-            # Remove leading ```yaml or ``` markers and trailing ``` markers
-            # Use sed to strip the code block delimiters
-            CLEAN_SPEC_OUTPUT=$(echo "$CLEAN_SPEC_OUTPUT" | sed -E '1s/^```(yaml)?[[:space:]]*//; $s/^```[[:space:]]*$//')
+            # Use awk to process the file: remove first line if it's a code block fence,
+            # remove last line if it's a closing fence, and preserve all other content
+            awk '
+              NR == 1 { 
+                # Remove leading ```yaml or ``` from first line
+                sub(/^```(yaml)?[[:space:]]*/, "")
+                if ($0 == "") next  # Skip empty first line after removal
+              }
+              NR > 1 && /^```[[:space:]]*$/ { 
+                # Skip closing fence line
+                next 
+              }
+              { print }
+            ' "$CLEAN_SPEC_FILE" > "${CLEAN_SPEC_FILE}.tmp" && mv "${CLEAN_SPEC_FILE}.tmp" "$CLEAN_SPEC_FILE"
             echo "DEBUG: Stripped markdown code block delimiters"
           fi
 
@@ -539,21 +551,23 @@ jobs:
           # The opencode agent may output text like "I'll create the first batch of sub-issues..."
           # before the actual YAML. We need to find the line that starts with "sub_issues:"
           # and keep only from that line onwards.
-          if echo "$CLEAN_SPEC_OUTPUT" | grep -q '^sub_issues:'; then
+          if grep -q '^sub_issues:' "$CLEAN_SPEC_FILE"; then
             echo "DEBUG: Found 'sub_issues:' marker, extracting YAML content from that point"
             # Extract from the line containing "sub_issues:" to the end
-            CLEAN_SPEC_OUTPUT=$(echo "$CLEAN_SPEC_OUTPUT" | sed -n '/^sub_issues:/,$p')
+            awk '/^sub_issues:/{found=1} found{print}' "$CLEAN_SPEC_FILE" > "${CLEAN_SPEC_FILE}.tmp" && mv "${CLEAN_SPEC_FILE}.tmp" "$CLEAN_SPEC_FILE"
           fi
 
-          # Also strip any trailing newlines that might be left after stripping
-          CLEAN_SPEC_OUTPUT=$(echo "$CLEAN_SPEC_OUTPUT" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+          # Read the cleaned content back into variable (preserving all whitespace)
+          # Use cat with no interpretation to preserve exact content
+          CLEAN_SPEC_OUTPUT=$(cat "$CLEAN_SPEC_FILE")
 
           echo "DEBUG: Clean spec output (first 500 chars): ${CLEAN_SPEC_OUTPUT:0:500}"
           echo "DEBUG: Clean spec output size: $(echo -n "$CLEAN_SPEC_OUTPUT" | wc -c) bytes"
 
           # Parse the YAML to extract sub-issue titles and their dependencies
           # We'll use a Python script to properly parse the YAML
-          echo "$CLEAN_SPEC_OUTPUT" > /tmp/sub_issues_parsed.yaml
+          # Write directly from the temp file to preserve exact content
+          cp "$CLEAN_SPEC_FILE" /tmp/sub_issues_parsed.yaml
 
           # DEBUG: Show the raw YAML content for troubleshooting
           echo "DEBUG: Raw YAML content (first 1000 chars):"
