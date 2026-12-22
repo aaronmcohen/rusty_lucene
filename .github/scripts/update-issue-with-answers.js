@@ -131,8 +131,10 @@ try {
   // Fallback: try using the GitHub REST API directly
   try {
     console.log('DEBUG: Trying REST API fallback...');
+    // Use GITHUB_TOKEN from environment (set by GitHub Actions), not GitHub Actions syntax
+    const githubToken = process.env.GITHUB_TOKEN || process.env.TOKEN;
     const updateCmd = `curl -s -X PATCH "https://api.github.com/repos/${owner}/${repo}/issues/${issueNumber}" ` +
-      `-H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" ` +
+      `-H "Authorization: Bearer ${githubToken}" ` +
       `-H "Accept: application/vnd.github+json" ` +
       `-d '{"body": "' + newBody.replace(/"/g, '\\"').substring(0, 10000) + '"}'`;
     
