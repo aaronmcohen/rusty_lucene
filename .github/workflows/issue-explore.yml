@@ -1128,7 +1128,7 @@ jobs:
         # Only run extraction when proposal files are generated
         # Open questions are extracted from the opencode explore output
         # Skip if the explore step was skipped (e.g., epic handling completed)
-        if: steps.check-proposals.outputs.has-proposals == 'true' && steps.openspec-action.outcome != 'skipped'
+        if: steps.check-proposals.outputs.has-proposals == 'true' && steps.openspec-action.outcome != 'skipped' && steps.update-issue-with-answers.outputs.answers-added != 'true'
         continue-on-error: true
         shell: bash
         run: |
@@ -1363,7 +1363,7 @@ jobs:
         # Only run answerability evaluation when proposal files are generated
         # Question answerability is evaluated from the extracted open questions
         # Skip if the explore step was skipped (e.g., epic handling completed)
-        if: steps.check-proposals.outputs.has-proposals == 'true' && steps.openspec-action.outcome != 'skipped'
+        if: steps.check-proposals.outputs.has-proposals == 'true' && steps.openspec-action.outcome != 'skipped' && steps.update-issue-with-answers.outputs.answers-added != 'true'
         shell: bash
         env:
           INFERENCE_BASEURL: ${{ env.INFERENCE_BASEURL }}
@@ -1475,50 +1475,65 @@ jobs:
                 echo "$ERROR_LINES"
               fi
             fi
-            echo "answerable=false" >> $GITHUB_OUTPUT
+            echo "has-answerable=false" >> $GITHUB_OUTPUT
             echo "analysis=Analysis failed, defaulting to NOT_ANSWERABLE" >> $GITHUB_OUTPUT
-          elif echo "$ANALYSIS_OUTPUT" | grep -qi "^ANSWERABLE"; then
-            echo "DEBUG: Questions are answerable"
-            echo "answerable=true" >> $GITHUB_OUTPUT
-            # CRITICAL FIX: Write analysis output to file to avoid JavaScript template
-            # literal interpolation issues. The analysis output may contain ${...} sequences
-            # (e.g., ${actions/...}) which would break JavaScript syntax when interpolated
-            # directly into the github-script action. Reading from a file avoids this.
-            echo "$ANALYSIS_OUTPUT" > /tmp/analysis_output.txt
-            echo "DEBUG: Wrote analysis output to /tmp/analysis_output.txt ($(wc -c < /tmp/analysis_output.txt) bytes)"
-            # Use heredoc format for multi-line output to handle special characters
-            # This prevents GitHub Actions errors when output contains backticks, newlines, etc.
-            {
-              echo "analysis<<ANALYSIS_END"
-              echo "$ANALYSIS_OUTPUT"
-              echo "ANALYSIS_END"
-            } >> $GITHUB_OUTPUT
+            echo "answerable-questions=" >> $GITHUB_OUTPUT
+          elif echo "$ANALYSIS_OUTPUT" | grep -q "^ANSWERABLE_COUNT:"; then
+            # Parse the new format: extract answerable count and questions
+            ANSWERABLE_COUNT=$(echo "$ANALYSIS_OUTPUT" | grep "^ANSWERABLE_COUNT:" | sed 's/ANSWERABLE_COUNT://')
+            echo "DEBUG: Answerable count: $ANSWERABLE_COUNT"
+
+            if [ -z "$ANSWERABLE_COUNT" ] || [ "$ANSWERABLE_COUNT" = "0" ]; then
+              echo "DEBUG: No questions are answerable"
+              echo "has-answerable=false" >> $GITHUB_OUTPUT
+              echo "analysis=No questions could be answered from existing repository content" >> $GITHUB_OUTPUT
+              echo "answerable-questions=" >> $GITHUB_OUTPUT
+            else
+              echo "DEBUG: Some questions are answerable ($ANSWERABLE_COUNT)"
+              echo "has-answerable=true" >> $GITHUB_OUTPUT
+              
+              # Extract the answerable questions section (between ANSWERABLE_COUNT and NOT_ANSWERABLE_COUNT)
+              # Write analysis output to file for downstream steps
+              echo "$ANALYSIS_OUTPUT" > /tmp/analysis_output.txt
+              echo "DEBUG: Wrote analysis output to /tmp/analysis_output.txt ($(wc -c < /tmp/analysis_output.txt) bytes)"
+              
+              # Extract just the answerable questions portion (after ANSWERABLE_COUNT line, before NOT_ANSWERABLE_COUNT)
+              ANSWERABLE_SECTION=$(echo "$ANALYSIS_OUTPUT" | sed -n '/^ANSWERABLE_COUNT:/,/^NOT_ANSWERABLE_COUNT:/p' | head -n -1 | tail -n +2)
+              
+              # Write answerable questions to file for the update script
+              echo "$ANSWERABLE_SECTION" > /tmp/answerable_questions.txt
+              
+              echo "DEBUG: Extracted answerable questions ($(wc -c < /tmp/answerable_questions.txt) bytes)"
+              
+              # Use heredoc format for multi-line output to handle special characters
+              {
+                echo "analysis<<ANALYSIS_END"
+                echo "$ANALYSIS_OUTPUT"
+                echo "ANALYSIS_END"
+              } >> $GITHUB_OUTPUT
+              
+              # Also output the answerable questions for use in subsequent steps
+              {
+                echo "answerable-questions<<QUESTIONS_END"
+                echo "$ANSWERABLE_SECTION"
+                echo "QUESTIONS_END"
+              } >> $GITHUB_OUTPUT
+            fi
           else
-            echo "DEBUG: Questions are NOT answerable"
-            echo "answerable=false" >> $GITHUB_OUTPUT
-            # CRITICAL FIX: Write analysis output to file to avoid JavaScript template
-            # literal interpolation issues. The analysis output may contain ${...} sequences
-            # (e.g., ${actions/...}) which would break JavaScript syntax when interpolated
-            # directly into the github-script action. Reading from a file avoids this.
-            echo "$ANALYSIS_OUTPUT" > /tmp/analysis_output.txt
-            echo "DEBUG: Wrote analysis output to /tmp/analysis_output.txt ($(wc -c < /tmp/analysis_output.txt) bytes)"
-            # Use heredoc format for multi-line output to handle special characters
-            # This prevents GitHub Actions errors when output contains backticks, newlines, etc.
-            {
-              echo "analysis<<ANALYSIS_END"
-              echo "$ANALYSIS_OUTPUT"
-              echo "ANALYSIS_END"
-            } >> $GITHUB_OUTPUT
+            echo "DEBUG: Analysis output format not recognized"
+            echo "has-answerable=false" >> $GITHUB_OUTPUT
+            echo "analysis=Analysis output format not recognized" >> $GITHUB_OUTPUT
+            echo "answerable-questions=" >> $GITHUB_OUTPUT
           fi
 
       - name: Update issue description with answers
-        # Only run when proposal files are generated and questions are answerable
+        # Only run when proposal files are generated and SOME questions are answerable
         # Skip if the explore step was skipped (e.g., epic handling completed)
         # CRITICAL: This step runs as a bash script instead of actions/github-script to
         # avoid JavaScript template literal parsing issues. The analysis output may
         # contain backticks (e.g., `references`) that break JavaScript template literals.
         # Reading from a file and using Node.js string concatenation avoids this issue.
-        if: steps.check-proposals.outputs.has-proposals == 'true' && steps.evaluate-answerability.outputs.answerable == 'true' && steps.openspec-action.outcome != 'skipped'
+        if: steps.check-proposals.outputs.has-proposals == 'true' && steps.evaluate-answerability.outputs.has-answerable == 'true' && steps.openspec-action.outcome != 'skipped'
         shell: bash
         env:
           ISSUE_NUMBER: '${{ steps.issue.outputs.issue-number }}'
@@ -1554,6 +1569,7 @@ jobs:
 
           if [ $SCRIPT_EXIT -eq 0 ]; then
             echo "Updated issue description with answers successfully"
+            echo "answers-added=true" >> $GITHUB_OUTPUT
           else
             echo "::error::Failed to update issue description with answers (exit code: $SCRIPT_EXIT)"
             exit 1
@@ -1598,7 +1614,7 @@ jobs:
         # contain content like "actions/..." or other identifier-like patterns that break
         # JavaScript template literals when interpolated. Reading from a file and using
         # Node.js string concatenation avoids this issue.
-        if: steps.check-proposals.outputs.has-proposals == 'true' && steps.extract-questions.outputs.questions != '' && steps.openspec-action.outcome != 'skipped'
+        if: steps.check-proposals.outputs.has-proposals == 'true' && steps.extract-questions.outputs.questions != '' && steps.openspec-action.outcome != 'skipped' && steps.update-issue-with-answers.outputs.answers-added != 'true'
         shell: bash
         env:
           ISSUE_NUMBER: '${{ steps.issue.outputs.issue-number }}'
@@ -1644,7 +1660,7 @@ jobs:
 
       - name: Create branch for proposal and update issue description
         # Skip if the explore step was skipped (e.g., epic handling completed)
-        if: steps.check-proposals.outputs.has-proposals == 'true' && steps.openspec-action.outcome != 'skipped'
+        if: steps.check-proposals.outputs.has-proposals == 'true' && steps.openspec-action.outcome != 'skipped' && steps.update-issue-with-answers.outputs.answers-added != 'true'
         id: create-proposal-branch
         shell: bash
         env:
@@ -1758,7 +1774,7 @@ jobs:
         # This applies to both explore mode (exploring open questions) and
         # propose mode (when requirements are sufficient to propose changes).
         # Skip if the explore step was skipped (e.g., epic handling completed)
-        if: steps.check-proposals.outputs.has-proposals == 'true' && steps.openspec-action.outcome != 'skipped'
+        if: steps.check-proposals.outputs.has-proposals == 'true' && steps.openspec-action.outcome != 'skipped' && steps.update-issue-with-answers.outputs.answers-added != 'true'
         # CRITICAL: continue-on-error is REQUIRED here because the GitHub Projects API
         # may return HTTP errors (403, 404, 422, 500) that are non-fatal to the
         # overall workflow. Without this, a single API error causes the entire
