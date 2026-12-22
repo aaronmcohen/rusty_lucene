@@ -585,6 +585,42 @@ jobs:
           fi
 
       # ============================================================================
+      # NON-EPIC PATH: Validate breakdown succeeded
+      # ============================================================================
+      - name: Validate breakdown succeeded
+        id: validate-breakdown
+        # Run when the issue should be broken down but no sub-issues were created
+        if: steps.determine-breakdown.outputs.should_break_down == 'true' && steps.break-down-spec.outputs.sub_issues_created == 'false'
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -o pipefail
+          set -e
+
+          ISSUE_NUMBER="${{ steps.issue.outputs.issue-number }}"
+
+          echo "================================================================"
+          echo "ERROR: Issue needs breakdown but no sub-issues were created"
+          echo "================================================================"
+          echo "The issue was flagged for breakdown, but the breakdown process"
+          echo "did not create any sub-issues. This is a critical failure."
+          echo ""
+          echo "Issue: #${ISSUE_NUMBER}"
+          echo "Analysis: https://github.com/${{ github.repository }}/issues/${ISSUE_NUMBER}"
+          echo ""
+          echo "Possible causes:"
+          echo "1. The opencode agent failed to generate valid sub-issue specifications"
+          echo "2. GitHub API calls to create issues failed"
+          echo "3. The YAML parsing failed to extract sub-issue titles"
+          echo ""
+          echo "Action required: Manually create sub-issues for this issue."
+          echo "================================================================"
+
+          # Exit with error to fail the workflow
+          exit 1
+
+      # ============================================================================
       # NON-EPIC PATH: Link sub-issue dependencies
       # ============================================================================
       - name: Link sub-issue dependencies
@@ -910,12 +946,11 @@ jobs:
         # Skip this step if:
         # 1. The issue is an epic and all sub-issues are done (already moved to Done)
         # 2. The issue is an epic and has incomplete sub-issues (skip and mark successful)
-        # 3. The issue was a non-epic that had sub-issues created (already broken down)
+        # 3. The issue is a non-epic that needs to be broken down (breakdown will handle it)
+        # 4. The issue was a non-epic that had sub-issues created (already broken down)
         if: |
-          steps.check-epic.outputs.is_epic != 'true' ||
           (steps.check-epic.outputs.is_epic == 'true' && steps.check-epic-subissues.outputs.all_done == 'true') ||
-          (steps.check-epic.outputs.is_epic == 'true' && steps.check-epic-subissues.outputs.all_done == 'false') ||
-          (steps.break-down-spec.outputs.sub_issues_created == 'true')
+          (steps.check-epic.outputs.is_epic != 'true' && steps.determine-breakdown.outputs.should_break_down == 'false')
         shell: bash
         env:
           OPENSPEC_PROJECT_ROOT: ${{ github.workspace }}
