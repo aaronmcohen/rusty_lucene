@@ -1404,7 +1404,10 @@ jobs:
           echo ""
 
           # Run opencode to evaluate if questions can be answered using existing content
-          # or easily assumed without asking the user
+          # or easily assumed without asking the user.
+          # CRITICAL CHANGE: We now identify WHICH specific questions can be answered,
+          # not just whether ALL questions can be answered. This allows us to answer
+          # the questions that can be answered even if some require user clarification.
           # CRITICAL: Explicitly specify the OpenShift AI model
           # to ensure we use Red Hat OpenShift AI inference, not the free service.
           # Format: provider/model#variant (e.g., openshift/granite-4-2-30b)
@@ -1416,16 +1419,26 @@ jobs:
             --file /tmp/questions_to_evaluate.txt \
             'Evaluate these open questions from a GitHub Issue. Determine which questions can be answered using existing content in the repository or can be easily assumed without asking the user.
 
-            Respond with ONLY one of:
-            - "ANSWERABLE" if all or most questions can be answered from existing repository content or easily assumed
-            - "NOT_ANSWERABLE" if user clarification is required for any question
+            Respond with ONLY in this EXACT format:
+            - First line: "ANSWERABLE_COUNT:N" where N is the number of questions that CAN be answered
+            - Then for each answerable question, output:
+              "N. [Original question text]"
+              "   Answer: [suggested answer text]"
+            - Then output: "NOT_ANSWERABLE_COUNT:M" where M is the number of questions that CANNOT be answered
+            - Then for each non-answerable question, output:
+              "N. [Original question text]"
+              "   Reason: [why this requires user clarification]"
 
-            If "ANSWERABLE", also provide brief suggested answers for each question that can be resolved. Focus on answers that can be derived from:
+            If ALL questions are answerable, output ANSWERABLE_COUNT with all questions and NOT_ANSWERABLE_COUNT:0.
+            If NO questions are answerable, output ANSWERABLE_COUNT:0 and NOT_ANSWERABLE_COUNT with all questions.
+            If SOME questions are answerable, output both counts with the respective questions.
+
+            Focus answers on:
             1. Existing code, documentation, or configuration in the repository
             2. Standard conventions or defaults that can be reasonably assumed
             3. Common patterns in the codebase
 
-            If "NOT_ANSWERABLE", explain which questions require user clarification and why.' > /tmp/answerability_analysis.txt 2>/tmp/answerability_stderr.txt
+            For non-answerable questions, explain why user clarification is required.' > /tmp/answerability_analysis.txt 2>/tmp/answerability_stderr.txt
 
           ANALYSIS_EXIT_CODE=$?
           ANALYSIS_OUTPUT=$(cat /tmp/answerability_analysis.txt 2>/dev/null || echo "")
@@ -1511,6 +1524,7 @@ jobs:
           ISSUE_NUMBER: '${{ steps.issue.outputs.issue-number }}'
           GITHUB_REPOSITORY_OWNER: '${{ github.repository_owner }}'
           GITHUB_REPOSITORY_NAME: '${{ github.event.repository.name }}'
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -o pipefail
           set +e
@@ -1590,6 +1604,7 @@ jobs:
           ISSUE_NUMBER: '${{ steps.issue.outputs.issue-number }}'
           GITHUB_REPOSITORY_OWNER: '${{ github.repository_owner }}'
           GITHUB_REPOSITORY_NAME: '${{ github.event.repository.name }}'
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -o pipefail
           set +e
