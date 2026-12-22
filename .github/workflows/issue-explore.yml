@@ -229,12 +229,10 @@ jobs:
                 },
                 "models": {
                   "granite-4-2-30b": {
-                    // CRITICAL FIX: Require finish_reason in OpenAI API responses.
-                    // The OpenAI Chat stream must include a finish_reason field
-                    // (e.g., "stop", "length", "content_filter") to properly
-                    // signal the end of the stream. Without this, opencode may
-                    // fail with "OpenAI Chat stream ended without finish_reason".
-                    "finishReason": "required"
+                    // Note: The IBM inference endpoint does not return finish_reason
+                    // in its OpenAI-compatible API responses. opencode will handle
+                    // this gracefully by using a default finish reason when absent.
+                    "name": "Granite 4.2 30b"
                   }
                 }
               }
