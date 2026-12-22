@@ -996,7 +996,6 @@ jobs:
         shell: bash
         env:
           OPENSPEC_PROJECT_ROOT: ${{ github.workspace }}
-        continue-on-error: true
         run: |
           # Set +e to prevent script from exiting on opencode failure
           set -o pipefail
