@@ -996,6 +996,7 @@ jobs:
         shell: bash
         env:
           OPENSPEC_PROJECT_ROOT: ${{ github.workspace }}
+        continue-on-error: true
         run: |
           # Set +e to prevent script from exiting on opencode failure
           set -o pipefail
@@ -1122,11 +1123,33 @@ jobs:
 
           # Do NOT fail the step here - we want to continue to the fallback handling
           # The step will report success, but we track the failure in the output
+          # This is more reliable than using the step output directly
+
+      - name: Check for critical OpenAI stream error
+        id: check-critical-error
+        # This step runs after openspec-action to check if the critical
+        # "OpenAI Chat stream ended without finish_reason" error occurred.
+        # If it did, we fail the workflow immediately.
+        if: steps.openspec-action.outcome != 'skipped'
+        shell: bash
+        run: |
+          # Check if the critical error was detected by looking at the stderr file
+          if [ -f /tmp/openspec_action_stderr.txt ]; then
+            STDERR_CONTENT=$(cat /tmp/openspec_action_stderr.txt)
+            if echo "$STDERR_CONTENT" | grep -qi "OpenAI Chat stream ended without finish_reason\|finish_reason\|finishReason"; then
+              echo "::error::CRITICAL: OpenAI Chat stream ended without finish_reason"
+              echo "::error::The inference endpoint is not returning finish_reason in the response."
+              echo "::error::This is a critical failure. Workflow must stop immediately."
+              exit 1
+            fi
+          fi
+          echo "critical_error_detected=false" >> $GITHUB_OUTPUT
 
       - name: Check for generated proposal files
         id: check-proposals
         # Only run when the explore step actually executed (not skipped)
-        if: steps.openspec-action.outcome != 'skipped'
+        # AND when the critical OpenAI stream error was NOT detected
+        if: steps.openspec-action.outcome != 'skipped' && steps.check-critical-error.outputs.critical_error_detected != 'true'
         shell: bash
         run: |
           # Read the exit code from the file written by the previous step
