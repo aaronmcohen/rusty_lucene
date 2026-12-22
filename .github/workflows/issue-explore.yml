@@ -535,6 +535,16 @@ jobs:
             echo "DEBUG: Stripped markdown code block delimiters"
           fi
 
+          # ALSO CRITICAL: Strip any conversational text that comes BEFORE the YAML content.
+          # The opencode agent may output text like "I'll create the first batch of sub-issues..."
+          # before the actual YAML. We need to find the line that starts with "sub_issues:"
+          # and keep only from that line onwards.
+          if echo "$CLEAN_SPEC_OUTPUT" | grep -q '^sub_issues:'; then
+            echo "DEBUG: Found 'sub_issues:' marker, extracting YAML content from that point"
+            # Extract from the line containing "sub_issues:" to the end
+            CLEAN_SPEC_OUTPUT=$(echo "$CLEAN_SPEC_OUTPUT" | sed -n '/^sub_issues:/,$p')
+          fi
+
           # Also strip any trailing newlines that might be left after stripping
           CLEAN_SPEC_OUTPUT=$(echo "$CLEAN_SPEC_OUTPUT" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
 
