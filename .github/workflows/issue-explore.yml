@@ -457,35 +457,35 @@ jobs:
             --file /tmp/issue_body.txt \
             'Generate a detailed breakdown of this GitHub Issue into smaller, actionable sub-issues.
 
-For each sub-issue, provide:
-1. A clear, concise title (max 60 characters)
-2. A detailed description explaining what needs to be done
-3. Acceptance criteria (bullet points)
-4. Any relevant context or dependencies
-5. Indicate if this sub-issue depends on another sub-issue (optional)
+            For each sub-issue, provide:
+            1. A clear, concise title (max 60 characters)
+            2. A detailed description explaining what needs to be done
+            3. Acceptance criteria (bullet points)
+            4. Any relevant context or dependencies
+            5. Indicate if this sub-issue depends on another sub-issue (optional)
 
-Format the output as a JSON array with objects containing:
-- "title": string
-- "description": string
-- "acceptance_criteria": array of strings
-- "depends_on": array of strings (issue numbers this sub-issue depends on, optional)
+            Format the output as a JSON array with objects containing:
+            - "title": string
+            - "description": string
+            - "acceptance_criteria": array of strings
+            - "depends_on": array of strings (issue numbers this sub-issue depends on, optional)
 
-Example format:
-[
-  {
-    "title": "Implement feature X",
-    "description": "Detailed description of what needs to be done...",
-    "acceptance_criteria": ["Criterion 1", "Criterion 2"],
-    "depends_on": ["123", "124"]
-  },
-  {
-    "title": "Update documentation",
-    "description": "Update user guides with new feature...",
-    "acceptance_criteria": ["Documentation updated"]
-  }
-]
+            Example format:
+            [
+              {
+                "title": "Implement feature X",
+                "description": "Detailed description of what needs to be done...",
+                "acceptance_criteria": ["Criterion 1", "Criterion 2"],
+                "depends_on": ["123", "124"]
+              },
+              {
+                "title": "Update documentation",
+                "description": "Update user guides with new feature...",
+                "acceptance_criteria": ["Documentation updated"]
+              }
+            ]
 
-Respond with ONLY valid JSON output.' > /tmp/sub_issues_spec.txt 2>/tmp/sub_issues_spec_stderr.txt
+            Respond with ONLY valid JSON output.' > /tmp/sub_issues_spec.txt 2>/tmp/sub_issues_spec_stderr.txt
 
           OPENSPEC_EXIT_CODE=$?
           SPEC_OUTPUT=$(cat /tmp/sub_issues_spec.txt 2>/dev/null || echo "")
