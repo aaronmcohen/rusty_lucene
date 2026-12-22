@@ -552,7 +552,6 @@ jobs:
                 - Project status: Backlog
                 - Label: sub-issue" \
                 --label "sub-issue" \
-                --project "aaronmcohen" \
                 --format json 2>/dev/null | jq -r '.number // empty' || echo "")
 
               if [ -n "$SUB_ISSUE_NUMBER" ]; then
