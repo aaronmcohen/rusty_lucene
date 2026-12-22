@@ -963,10 +963,11 @@ jobs:
         # 1. The issue is an epic and all sub-issues are done (already moved to Done)
         # 2. The issue is an epic and has incomplete sub-issues (skip and mark successful)
         # 3. The issue is a non-epic that needs to be broken down (breakdown will handle it)
+        #    — explicitly: do NOT run OpenSpec Explore when should_break_down == 'true'
         # 4. The issue was a non-epic that had sub-issues created (already broken down)
         if: |
           (steps.check-epic.outputs.is_epic == 'true' && steps.check-epic-subissues.outputs.all_done == 'true') ||
-          (steps.check-epic.outputs.is_epic != 'true' && steps.determine-breakdown.outputs.should_break_down == 'false')
+          (steps.check-epic.outputs.is_epic != 'true' && steps.determine-breakdown.outputs.should_break_down != 'true')
         shell: bash
         env:
           OPENSPEC_PROJECT_ROOT: ${{ github.workspace }}
