@@ -433,6 +433,7 @@ jobs:
           INFERENCE_BASEURL: ${{ env.INFERENCE_BASEURL }}
           INFERENCE_API_KEY: ${{ env.INFERENCE_API_KEY }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -o pipefail
           set +e
