@@ -1675,6 +1675,7 @@ jobs:
           fi
 
       - name: Update issue description with answers
+        id: update-issue-with-answers
         # Only run when proposal files are generated and SOME questions are answerable
         # Skip if the explore step was skipped (e.g., epic handling completed)
         # CRITICAL: This step runs as a bash script instead of actions/github-script to
