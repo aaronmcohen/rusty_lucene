@@ -1,0 +1,25 @@
+self-hosted-runner:
+  # Labels of self-hosted runner in array of strings.
+  labels: []
+
+# Configuration variables in array of strings defined in your repository or
+# organization. `null` means disabling configuration variables check.
+# Empty array means no configuration variable is allowed.
+config-variables: null
+
+# Configuration for file paths. The keys are glob patterns to match to file
+# paths relative to the repository root. The values are the configurations for
+# the file paths. Note that the path separator is always '/'.
+# The following configurations are available.
+#
+# "ignore" is an array of regular expression patterns. Matched error messages
+# are ignored. This is similar to the "-ignore" command line option.
+paths:
+  .github/workflows/issue-explore.yml:
+    ignore:
+      # Ignore the known limitation about dynamic step outputs
+      # actionlint cannot detect outputs that are set dynamically via $GITHUB_OUTPUT
+      # This is a false positive for steps like 'update-issue-with-answers' which
+      # set 'answers-added' output conditionally based on script execution
+      - 'property "update-issue-with-answers" is not defined in object type'
+      - 'property "evaluate-answerability" is not defined in object type'
