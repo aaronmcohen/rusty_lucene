@@ -117,7 +117,6 @@
   //  - yaml:      yaml-language-server (for .yaml, .yml files, including GitHub Actions)
   //  - json:      vscode-json-language-server (for .json, .jsonc files)
   "plugins": [
-    ".opencode/plugins/opencode-v2-lsp-support"
   ],
   "lsp": {
     "rust": {
