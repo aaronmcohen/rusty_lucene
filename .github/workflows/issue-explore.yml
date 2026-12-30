@@ -1043,12 +1043,465 @@ jobs:
           fi
 
       # ============================================================================
-      # EPIC PATH: Update sub-issues based on epic changes
+      # EPIC PATH: Check if sub-issues need to be created or updated
+      # ============================================================================
+      - name: Check epic sub-issues need update
+        id: check-epic-subissues-need-update
+        # Only run for epic issues
+        if: steps.check-epic.outputs.is_epic == 'true'
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INFERENCE_BASEURL: ${{ env.INFERENCE_BASEURL }}
+          INFERENCE_API_KEY: ${{ env.INFERENCE_API_KEY }}
+        run: |
+          set -o pipefail
+          set +e
+
+          ISSUE_NUMBER="${{ steps.issue.outputs.issue-number }}"
+          PROJECT_URL="${{ env.RUSTY_LUCENE_PROJECT_URL }}"
+          PROJECT_ID=$(echo "$PROJECT_URL" | sed -n 's#.*/projects/\([0-9]*\)/.*#\1#p')
+
+          echo "================================================================"
+          echo "Checking if epic sub-issues need to be created or updated"
+          echo "================================================================"
+          echo "Epic issue: #${ISSUE_NUMBER}"
+
+          # Get the epic's current body for analysis
+          EPIC_BODY=$(gh issue view "$ISSUE_NUMBER" --json body --jq '.body' 2>/dev/null)
+          EPIC_TITLE=$(gh issue view "$ISSUE_NUMBER" --json title --jq '.body' 2>/dev/null)
+          echo "DEBUG: Epic title: $EPIC_TITLE"
+
+          # Write epic body to file for opencode analysis
+          echo "$EPIC_BODY" > /tmp/epic_body.txt
+
+          # Use opencode to determine if this epic should be broken down into sub-issues
+          # This handles the case where an epic was created but sub-issues were never generated
+          opencode run \
+            --title "Software Factory - Check if Epic Needs Sub-Issues - #$ISSUE_NUMBER" \
+            --auto \
+            --standalone \
+            --model openshift/granite-4-2-30b \
+            --file /tmp/epic_body.txt \
+            'Analyze this GitHub Issue (marked as an epic) and determine if it should be broken down into sub-issues.
+
+            Consider:
+            1. Is the epic broad in scope, covering multiple distinct features or requirements?
+            2. Does the issue contain multiple independent requirements that could be implemented separately?
+            3. Would breaking this down into smaller pieces provide clearer progress tracking and faster delivery?
+            4. Does the epic have dependencies or complex scope that warrants decomposition?
+
+            Respond with ONLY one of:
+            - "NEEDS_BREAKDOWN" if the epic should be broken into sub-issues
+            - "NO_BREAKDOWN" if the epic is appropriately scoped as a single unit of work
+
+            If "NEEDS_BREAKDOWN", also briefly explain why this epic warrants decomposition.' > /tmp/epic_breakdown_analysis.txt 2>/tmp/epic_breakdown_analysis_stderr.txt
+
+          ANALYSIS_EXIT_CODE=$?
+          ANALYSIS_OUTPUT=$(cat /tmp/epic_breakdown_analysis.txt 2>/dev/null || echo "")
+
+          echo "DEBUG: Analysis exit code: $ANALYSIS_EXIT_CODE"
+          echo "DEBUG: Analysis output (first 300 chars): ${ANALYSIS_OUTPUT:0:300}"
+
+          # Check if analysis succeeded
+          if [ $ANALYSIS_EXIT_CODE -ne 0 ] || [ -z "$ANALYSIS_OUTPUT" ]; then
+            echo "::warning::Analysis failed, defaulting to NO_BREAKDOWN"
+            echo "needs_update=false" >> $GITHUB_OUTPUT
+            echo "analysis=Analysis failed, defaulting to NO_BREAKDOWN" >> $GITHUB_OUTPUT
+            exit 0
+          elif echo "$ANALYSIS_OUTPUT" | grep -qi "^NEEDS_BREAKDOWN"; then
+            echo "DEBUG: Epic should be broken down into sub-issues"
+            echo "needs_update=true" >> $GITHUB_OUTPUT
+            # Extract the full analysis for later use
+            echo "analysis<<ANALYSIS_END" >> $GITHUB_OUTPUT
+            echo "$ANALYSIS_OUTPUT" >> $GITHUB_OUTPUT
+            echo "ANALYSIS_END" >> $GITHUB_OUTPUT
+          else
+            echo "DEBUG: Epic does NOT need breakdown"
+            echo "needs_update=false" >> $GITHUB_OUTPUT
+            echo "analysis=Epic is appropriately scoped as a single unit of work" >> $GITHUB_OUTPUT
+          fi
+
+      # ============================================================================
+      # EPIC PATH: Create/Update sub-issues based on epic changes
+      # ============================================================================
+      - name: Create/Update epic sub-issues
+        id: create-update-epic-subissues
+        # Only run for epic issues that need sub-issues created or updated
+        # This step handles both creating new sub-issues for epics and updating existing ones
+        if: steps.check-epic.outputs.is_epic == 'true' && steps.check-epic-subissues-need-update.outputs.needs_update == 'true'
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INFERENCE_BASEURL: ${{ env.INFERENCE_BASEURL }}
+          INFERENCE_API_KEY: ${{ env.INFERENCE_API_KEY }}
+        run: |
+          set -o pipefail
+          set +e
+
+          ISSUE_NUMBER="${{ steps.issue.outputs.issue-number }}"
+          PROJECT_URL="${{ env.RUSTY_LUCENE_PROJECT_URL }}"
+          PROJECT_ID=$(echo "$PROJECT_URL" | sed -n 's#.*/projects/\([0-9]*\)/.*#\1#p')
+
+          echo "================================================================"
+          echo "Creating/Updating sub-issues for epic issue #$ISSUE_NUMBER"
+          echo "================================================================"
+
+          # Use opencode to generate sub-issue specifications for the epic
+          opencode run \
+            --title "Software Factory - Generate Sub-Issues for Epic - #$ISSUE_NUMBER" \
+            --auto \
+            --standalone \
+            --model openshift/granite-4-2-30b \
+            --file /tmp/epic_body.txt \
+            'Generate a detailed breakdown of this GitHub Issue (marked as an epic) into smaller, actionable sub-issues.
+
+            For each sub-issue, provide:
+            1. A clear, concise title (max 60 characters)
+            2. A detailed description explaining what needs to be done
+            3. Acceptance criteria (bullet points)
+            4. Any relevant context or dependencies
+            5. Indicate if this sub-issue depends on another sub-issue (optional)
+
+            Format the output as a JSON array with objects containing:
+            - "title": string
+            - "description": string
+            - "acceptance_criteria": array of strings
+            - "depends_on": array of strings (issue numbers this sub-issue depends on, optional)
+
+            Example format:
+            [
+              {
+                "title": "Implement feature X",
+                "description": "Detailed description of what needs to be done...",
+                "acceptance_criteria": ["Criterion 1", "Criterion 2"],
+                "depends_on": ["123", "124"]
+              },
+              {
+                "title": "Update documentation",
+                "description": "Update user guides with new feature...",
+                "acceptance_criteria": ["Documentation updated"]
+              }
+            ]
+
+            Respond with ONLY valid JSON output.' > /tmp/epic_sub_issues_spec.txt 2>/tmp/epic_sub_issues_spec_stderr.txt
+
+          OPENSPEC_EXIT_CODE=$?
+          SPEC_OUTPUT=$(cat /tmp/epic_sub_issues_spec.txt 2>/dev/null || echo "")
+
+          echo "DEBUG: opencode exit code: $OPENSPEC_EXIT_CODE"
+          echo "DEBUG: Spec output (first 500 chars): ${SPEC_OUTPUT:0:500}"
+
+          # Check for critical errors
+          if [ $OPENSPEC_EXIT_CODE -ne 0 ]; then
+            # Check stderr for the specific error
+            if [ -f /tmp/epic_sub_issues_spec_stderr.txt ]; then
+              STDERR_CONTENT=$(cat /tmp/epic_sub_issues_spec_stderr.txt)
+              if echo "$STDERR_CONTENT" | grep -qi "OpenAI Chat stream ended without finish_reason\|finish_reason\|finishReason"; then
+                echo "::error::CRITICAL: OpenAI Chat stream ended without finish_reason"
+                echo "sub_issues_created=false" >> $GITHUB_OUTPUT
+                exit 1
+              fi
+            fi
+          fi
+
+          if [ $OPENSPEC_EXIT_CODE -ne 0 ] || [ -z "$SPEC_OUTPUT" ]; then
+            echo "::error::Failed to generate sub-issue specifications"
+            echo "sub_issues_created=false" >> $GITHUB_OUTPUT
+            exit 1
+          fi
+
+          # Save the spec for later use
+          echo "$SPEC_OUTPUT" > /tmp/epic_sub_issues_generated.txt
+          echo "✓ Sub-issue specification generated"
+
+          # Strip markdown code block syntax from the spec output
+          CLEAN_SPEC_FILE="/tmp/epic_sub_issues_clean.txt"
+          echo "$SPEC_OUTPUT" > "$CLEAN_SPEC_FILE"
+
+          # Check if the output starts with a markdown code block fence
+          if head -1 "$CLEAN_SPEC_FILE" | grep -q '^```'; then
+            echo "DEBUG: Detected markdown code block in spec output, stripping delimiters..."
+            awk '
+              NR == 1 { 
+                sub(/^```(json)?[[:space:]]*/, "")
+                if ($0 == "") next
+              }
+              NR > 1 && /^```[[:space:]]*$/ { 
+                next 
+              }
+              { print }
+            ' "$CLEAN_SPEC_FILE" > "${CLEAN_SPEC_FILE}.tmp" && mv "${CLEAN_SPEC_FILE}.tmp" "$CLEAN_SPEC_FILE"
+            echo "DEBUG: Stripped markdown code block delimiters"
+          fi
+
+          # Strip any conversational text that comes BEFORE the JSON content
+          if grep -q '^\[' "$CLEAN_SPEC_FILE"; then
+            echo "DEBUG: Found '[' marker, extracting JSON content from that point"
+            awk '/^\[/{found=1} found{print}' "$CLEAN_SPEC_FILE" > "${CLEAN_SPEC_FILE}.tmp" && mv "${CLEAN_SPEC_FILE}.tmp" "$CLEAN_SPEC_FILE"
+          fi
+
+          # Read the cleaned content back into variable
+          CLEAN_SPEC_OUTPUT=$(cat "$CLEAN_SPEC_FILE")
+
+          echo "DEBUG: Clean spec output (first 500 chars): ${CLEAN_SPEC_OUTPUT:0:500}"
+          echo "DEBUG: Clean spec output size: $(echo -n "$CLEAN_SPEC_OUTPUT" | wc -c) bytes"
+
+          # Parse the JSON to extract sub-issue titles and their dependencies
+          cp "$CLEAN_SPEC_FILE" /tmp/epic_sub_issues_parsed.json
+
+          # Write Python parser script to file
+          cat > /tmp/parse_epic_sub_issues.py << 'PYEOF'
+          import json
+          import sys
+          import os
+
+          try:
+              with open('/tmp/epic_sub_issues_parsed.json', 'r') as f:
+                  data = json.load(f)
+
+              issues = data if isinstance(data, list) else []
+
+              output = []
+              for issue in issues:
+                  if isinstance(issue, dict):
+                      title = issue.get('title', '').strip()
+                      description = issue.get('description', '').strip()
+                      acceptance_criteria = issue.get('acceptance_criteria', [])
+                      depends_on = issue.get('depends_on', [])
+                      if title:
+                          # Build the body text with full specification
+                          body_lines = [
+                              f"This sub-issue was automatically generated by the Software Factory exploration process for issue #{os.environ.get('ISSUE_NUMBER', 'N/A')}.",
+                              "",
+                              "## Context",
+                              "This is part of the breakdown of issue #{os.environ.get('ISSUE_NUMBER', 'N/A')} into smaller, actionable pieces.",
+                              ""
+                          ]
+                          if description:
+                              body_lines.append(description)
+                              body_lines.append("")
+                          if acceptance_criteria:
+                              body_lines.append("## Acceptance Criteria")
+                              for criterion in acceptance_criteria:
+                                  body_lines.append(f"- {criterion}")
+                              body_lines.append("")
+                          if depends_on:
+                              body_lines.append("## Dependencies")
+                              for dep in depends_on:
+                                  body_lines.append(f"- #{dep}")
+
+                          body = "\n".join(body_lines)
+
+                          output.append({
+                              'title': title,
+                              'body': body,
+                              'depends_on': depends_on
+                          })
+              print(json.dumps(output))
+          except Exception as e:
+              print("DEBUG: Parser exception: " + str(e), file=sys.stderr)
+              sys.exit(1)
+          PYEOF
+
+          # Use Python to parse JSON and extract titles with their dependencies
+          PARSED_ISSUES=$(python3 /tmp/parse_epic_sub_issues.py 2>&1)
+          PARSER_EXIT=$?
+          echo "DEBUG: Parser exit code: $PARSER_EXIT"
+          echo "DEBUG: Parser output:"
+          echo "$PARSED_ISSUES"
+
+          # Check if the parser output is valid JSON
+          if ! echo "$PARSED_ISSUES" | jq -e '.' > /dev/null 2>&1; then
+            echo "::warning::Parser output is not valid JSON"
+            echo "sub_issues_created=false" >> $GITHUB_OUTPUT
+            exit 0
+          fi
+
+          # Count the number of issues
+          ISSUE_COUNT=$(echo "$PARSED_ISSUES" | jq length)
+          echo "DEBUG: Number of issues found: $ISSUE_COUNT"
+
+          if [ "$ISSUE_COUNT" -eq 0 ]; then
+            echo "::warning::Could not extract sub-issue titles from specification"
+            echo "sub_issues_created=false" >> $GITHUB_OUTPUT
+            exit 0
+          fi
+
+          echo "Found $ISSUE_COUNT sub-issues with dependencies"
+
+          # Create sub-issues using jq to extract each issue's data
+          for ((i=0; i<ISSUE_COUNT; i++)); do
+            TITLE=$(echo "$PARSED_ISSUES" | jq -r ".[$i].title")
+            BODY=$(echo "$PARSED_ISSUES" | jq -r ".[$i].body")
+            DEPENDS_ON=$(echo "$PARSED_ISSUES" | jq -r ".[$i].depends_on | join(\",\")")
+
+            if [ -n "$TITLE" ]; then
+              # Check if a sub-issue with this title already exists
+              echo "Checking for existing sub-issue with title: $TITLE"
+              EXISTING_ISSUE_NUMBER=$(gh issue list --title "$TITLE" --json number --limit 1 | jq -r '.[0].number // empty' 2>/dev/null || echo "")
+
+              if [ -n "$EXISTING_ISSUE_NUMBER" ]; then
+                # Update existing sub-issue
+                echo "Found existing sub-issue #$EXISTING_ISSUE_NUMBER, updating body"
+                gh issue edit "$EXISTING_ISSUE_NUMBER" \
+                  --body "$BODY" \
+                  --label "sub-issue" \
+                  2>&1
+                GH_EDIT_EXIT=$?
+                echo "DEBUG: gh issue edit exit code: $GH_EDIT_EXIT"
+
+                if [ $GH_EDIT_EXIT -eq 0 ]; then
+                  echo "Updated sub-issue #$EXISTING_ISSUE_NUMBER"
+                  SUB_ISSUE_NUMBER="$EXISTING_ISSUE_NUMBER"
+                else
+                  echo "WARNING: Failed to update existing sub-issue #$EXISTING_ISSUE_NUMBER"
+                  SUB_ISSUE_NUMBER=""
+                fi
+              else
+                # Create the sub-issue
+                echo "Creating sub-issue: $TITLE"
+                GH_CREATE_OUTPUT=$(gh issue create \
+                  --title "$TITLE" \
+                  --body "$BODY" \
+                  --label "sub-issue" \
+                  2>&1)
+                GH_CREATE_EXIT=$?
+
+                echo "DEBUG: gh issue create exit code: $GH_CREATE_EXIT"
+                echo "DEBUG: gh issue create full output:"
+                echo "$GH_CREATE_OUTPUT"
+                echo ""
+
+                # Extract the issue number from the JSON output or URL
+                if [ $GH_CREATE_EXIT -eq 0 ]; then
+                  SUB_ISSUE_NUMBER=$(echo "$GH_CREATE_OUTPUT" | jq -r '.number // empty' 2>/dev/null || echo "")
+                  # If JSON parsing failed, try to extract issue number from URL
+                  if [ -z "$SUB_ISSUE_NUMBER" ]; then
+                    SUB_ISSUE_NUMBER=$(echo "$GH_CREATE_OUTPUT" | grep -oE '/issues/[0-9]+' | grep -oE '[0-9]+' || echo "")
+                  fi
+                fi
+              fi
+
+              if [ -n "$SUB_ISSUE_NUMBER" ]; then
+                echo "Sub-issue #$SUB_ISSUE_NUMBER created/updated"
+                # Add to the list of created issues
+                if [ -z "$CREATED_ISSUES" ]; then
+                  CREATED_ISSUES="$SUB_ISSUE_NUMBER"
+                else
+                  CREATED_ISSUES="$CREATED_ISSUES,$SUB_ISSUE_NUMBER"
+                fi
+                # Build the issue map for later dependency linking
+                if [ -n "$ISSUE_MAP" ]; then
+                  ISSUE_MAP="$ISSUE_MAP|$TITLE:$SUB_ISSUE_NUMBER"
+                else
+                  ISSUE_MAP="$TITLE:$SUB_ISSUE_NUMBER"
+                fi
+              else
+                echo "WARNING: Failed to create/update sub-issue for: $TITLE"
+              fi
+            fi
+          done
+
+          if [ -n "$CREATED_ISSUES" ]; then
+            echo "sub_issues_created=true" >> $GITHUB_OUTPUT
+            echo "sub_issue_numbers=$CREATED_ISSUES" >> $GITHUB_OUTPUT
+            echo "✓ Created/updated sub-issues: $CREATED_ISSUES"
+          else
+            echo "sub_issues_created=false" >> $GITHUB_OUTPUT
+            echo "No sub-issues were created"
+          fi
+
+      # ===========================================================================
+      # EPIC PATH: Re-check sub-issues status after creation/update
+      # ===========================================================================
+      - name: Re-check epic sub-issues status
+        id: recheck-epic-subissues
+        # Only run for epic issues that had sub-issues created or updated
+        # This ensures we get an accurate count after sub-issues are created
+        if: steps.check-epic.outputs.is_epic == 'true' && (steps.create-update-epic-subissues.outputs.sub_issues_created == 'true' || steps.check-epic-subissues-need-update.outputs.needs_update == 'true')
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -o pipefail
+          set +e
+
+          ISSUE_NUMBER="${{ steps.issue.outputs.issue-number }}"
+          PROJECT_URL="${{ env.RUSTY_LUCENE_PROJECT_URL }}"
+          PROJECT_ID=$(echo "$PROJECT_URL" | sed -n 's#.*/projects/\([0-9]*\)/.*#\1#p')
+
+          echo "================================================================"
+          echo "Re-checking epic sub-issues status after creation/update"
+          echo "================================================================"
+          echo "Epic issue: #$ISSUE_NUMBER"
+
+          # Get all items in the project
+          ITEMS_JSON=$(gh project item-list "$PROJECT_ID" --owner "aaronmcohen" --format json 2>&1)
+
+          if [ $? -ne 0 ] || [ -z "$ITEMS_JSON" ]; then
+            echo "::warning::Could not list project items, assuming no sub-issues need checking"
+            echo "all_done=false" >> $GITHUB_OUTPUT
+            echo "has_sub_issues=false" >> $GITHUB_OUTPUT
+            exit 0
+          fi
+
+          # Count total items that are issues (excluding the epic itself)
+          ISSUE_ITEMS=$(echo "$ITEMS_JSON" | jq -r '.[] | select(.fieldValues.issue != null) | .fieldValues.issue.url' 2>/dev/null)
+
+          TOTAL_ISSUES=0
+          DONE_ISSUES=0
+          INCOMPLETE_ISSUES=0
+          INCOMPLETE_LIST=""
+
+          while IFS= read -r ISSUE_URL; do
+            if [ -n "$ISSUE_URL" ] && [[ "$ISSUE_URL" != *"issues/$ISSUE_NUMBER"* ]]; then
+              TOTAL_ISSUES=$((TOTAL_ISSUES + 1))
+
+              # Get the item details to check status
+              ITEM_DETAILS=$(gh project item-edit "$PROJECT_ID" --owner "aaronmcohen" --url "$ISSUE_URL" --format json 2>&1)
+
+              if echo "$ITEM_DETAILS" | grep -qi '"name": *"Done"' || echo "$ITEM_DETAILS" | grep -qi '"value": *"Done"'; then
+                DONE_ISSUES=$((DONE_ISSUES + 1))
+              else
+                INCOMPLETE_ISSUES=$((INCOMPLETE_ISSUES + 1))
+                # Extract issue number from URL for reporting
+                ISSUE_NUM=$(echo "$ISSUE_URL" | grep -oE '[0-9]+$' || echo "")
+                if [ -n "$ISSUE_NUM" ]; then
+                  INCOMPLETE_LIST="$INCOMPLETE_LIST$ISSUE_NUM,"
+                fi
+              fi
+            fi
+          done <<< "$ISSUE_ITEMS"
+
+          echo "Total issues (excluding epic): $TOTAL_ISSUES"
+          echo "Done issues: $DONE_ISSUES"
+          echo "Incomplete issues: $INCOMPLETE_ISSUES"
+
+          if [ "$INCOMPLETE_ISSUES" -eq 0 ] && [ "$TOTAL_ISSUES" -gt 0 ]; then
+            echo "✓ All sub-issues are in Done status"
+            echo "all_done=true" >> $GITHUB_OUTPUT
+            echo "has_sub_issues=true" >> $GITHUB_OUTPUT
+          elif [ "$TOTAL_ISSUES" -gt 0 ]; then
+            echo "✗ Some sub-issues are NOT in Done status"
+            echo "all_done=false" >> $GITHUB_OUTPUT
+            echo "has_sub_issues=true" >> $GITHUB_OUTPUT
+            echo "incomplete_list=$(echo $INCOMPLETE_LIST | sed 's/,$//')" >> $GITHUB_OUTPUT
+          else
+            echo "No sub-issues found in project"
+            echo "all_done=false" >> $GITHUB_OUTPUT
+            echo "has_sub_issues=false" >> $GITHUB_OUTPUT
+          fi
+
+
+      # ============================================================================
+      # EPIC PATH: Update sub-issues based on epic changes (legacy step)
       # ============================================================================
       - name: Update epic sub-issues
         id: update-epic-subissues
         # Only run for epic issues that have sub-issues
         # This step checks if sub-issues need to be updated based on changes to the epic
+        # Keep this for backwards compatibility - it updates labels on existing sub-issues
         if: steps.check-epic.outputs.is_epic == 'true' && steps.check-epic-subissues.outputs.has_sub_issues == 'true'
         shell: bash
         env:
@@ -1062,7 +1515,7 @@ jobs:
           PROJECT_ID=$(echo "$PROJECT_URL" | sed -n 's#.*/projects/\([0-9]*\)/.*#\1#p')
 
           echo "================================================================"
-          echo "Checking if epic sub-issues need to be updated"
+          echo "Checking if epic sub-issues need label updates"
           echo "================================================================"
           echo "Epic issue: #${ISSUE_NUMBER}"
 
@@ -1112,10 +1565,7 @@ jobs:
                 EPIC_REF_LINE=$(echo "$SUB_ISSUE_BODY" | grep -i "issue #" | head -1)
                 echo "DEBUG: Found epic reference in sub-issue: $EPIC_REF_LINE"
 
-                # Check if the sub-issue body needs updating by looking for outdated context
-                # If the epic has been updated with new dependencies or changes, we should update the sub-issue
-
-                # For now, we check if the sub-issue has the "sub-issue" label
+                # Check if the sub-issue has the "sub-issue" label
                 # If not, add it
                 SUB_ISSUE_LABELS=$(gh issue view "$SUB_ISSUE_NUM" --json labels --jq '[.[].name]' 2>/dev/null)
 
@@ -1147,7 +1597,12 @@ jobs:
       - name: Move epic to Done status
         id: move-epic-done
         # Only run for epic issues where all sub-issues are done AND dependencies are met
-        if: steps.check-epic-subissues.outputs.all_done == 'true' && steps.check-epic-subissues.outputs.has_sub_issues == 'true' && steps.check-epic-subissues.outputs.dependencies_not_met != 'true'
+        # Updated condition to also check the re-check step output
+        if: |
+          steps.check-epic.outputs.is_epic == 'true' && (
+            (steps.check-epic-subissues.outputs.all_done == 'true' && steps.check-epic-subissues.outputs.has_sub_issues == 'true' && steps.check-epic-subissues.outputs.dependencies_not_met != 'true') ||
+            (steps.recheck-epic-subissues.outputs.all_done == 'true' && steps.recheck-epic-subissues.outputs.has_sub_issues == 'true')
+          )
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -1191,7 +1646,13 @@ jobs:
         id: skip-epic-incomplete
         # Only run for epic issues where NOT all sub-issues are done
         # OR where dependencies are not yet met
-        if: steps.check-epic-subissues.outputs.all_done == 'false' || steps.check-epic-subissues.outputs.dependencies_not_met == 'true'
+        # Updated condition to also check the re-check step output
+        if: |
+          steps.check-epic.outputs.is_epic == 'true' && (
+            (steps.check-epic-subissues.outputs.all_done == 'false' && steps.check-epic-subissues.outputs.has_sub_issues == 'true') ||
+            (steps.recheck-epic-subissues.outputs.all_done == 'false' && steps.recheck-epic-subissues.outputs.has_sub_issues == 'true') ||
+            steps.check-epic-subissues.outputs.dependencies_not_met == 'true'
+          )
         shell: bash
         run: |
           echo "================================================================"
