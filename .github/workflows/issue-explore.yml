@@ -668,7 +668,7 @@ jobs:
             if [ -n "$TITLE" ]; then
               # Check if a sub-issue with this title already exists
               echo "Checking for existing sub-issue with title: $TITLE"
-              EXISTING_ISSUE_NUMBER=$(gh issue list --title "$TITLE" --json number --limit 1 | jq -r '.[0].number // empty' 2>/dev/null || echo "")
+              EXISTING_ISSUE_NUMBER=$(gh api -X GET "repos/${{ github.repository }}/issues?state=all&per_page=100" --jq "[.[] | select(.title == \"$TITLE\") | .number] | .[0] // empty" 2>/dev/null || echo "")
 
               if [ -n "$EXISTING_ISSUE_NUMBER" ]; then
                 # Update existing sub-issue
@@ -1339,7 +1339,7 @@ jobs:
             if [ -n "$TITLE" ]; then
               # Check if a sub-issue with this title already exists
               echo "Checking for existing sub-issue with title: $TITLE"
-              EXISTING_ISSUE_NUMBER=$(gh issue list --title "$TITLE" --json number --limit 1 | jq -r '.[0].number // empty' 2>/dev/null || echo "")
+              EXISTING_ISSUE_NUMBER=$(gh api -X GET "repos/${{ github.repository }}/issues?state=all&per_page=100" --jq "[.[] | select(.title == \"$TITLE\") | .number] | .[0] // empty" 2>/dev/null || echo "")
 
               if [ -n "$EXISTING_ISSUE_NUMBER" ]; then
                 # Update existing sub-issue
