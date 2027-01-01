@@ -675,7 +675,7 @@ jobs:
                 echo "Found existing sub-issue #$EXISTING_ISSUE_NUMBER, updating body"
                 gh issue edit "$EXISTING_ISSUE_NUMBER" \
                   --body "$BODY" \
-                  --label "sub-issue" \
+                  --add-label "sub-issue" \
                   2>&1
                 GH_EDIT_EXIT=$?
                 echo "DEBUG: gh issue edit exit code: $GH_EDIT_EXIT"
@@ -702,7 +702,7 @@ jobs:
                 GH_CREATE_OUTPUT=$(gh issue create \
                   --title "$TITLE" \
                   --body "$BODY" \
-                  --label "sub-issue" \
+                  --add-label "sub-issue" \
                   2>&1)
                 GH_CREATE_EXIT=$?
 
@@ -1346,7 +1346,7 @@ jobs:
                 echo "Found existing sub-issue #$EXISTING_ISSUE_NUMBER, updating body"
                 gh issue edit "$EXISTING_ISSUE_NUMBER" \
                   --body "$BODY" \
-                  --label "sub-issue" \
+                  --add-label "sub-issue" \
                   2>&1
                 GH_EDIT_EXIT=$?
                 echo "DEBUG: gh issue edit exit code: $GH_EDIT_EXIT"
@@ -1364,7 +1364,7 @@ jobs:
                 GH_CREATE_OUTPUT=$(gh issue create \
                   --title "$TITLE" \
                   --body "$BODY" \
-                  --label "sub-issue" \
+                  --add-label "sub-issue" \
                   2>&1)
                 GH_CREATE_EXIT=$?
 
