@@ -740,7 +740,7 @@ jobs:
                 echo "Found existing sub-issue #$EXISTING_ISSUE_NUMBER, updating body"
                 gh issue edit "$EXISTING_ISSUE_NUMBER" \
                   --body "$BODY" \
-                  --add-label "sub-issue" \
+                  -l "sub-issue" \
                   2>&1
                 GH_EDIT_EXIT=$?
                 echo "DEBUG: gh issue edit exit code: $GH_EDIT_EXIT"
@@ -767,7 +767,7 @@ jobs:
                 GH_CREATE_OUTPUT=$(gh issue create \
                   --title "$TITLE" \
                   --body "$BODY" \
-                  --add-label "sub-issue" \
+                  -l "sub-issue" \
                   2>&1)
                 GH_CREATE_EXIT=$?
 
@@ -911,7 +911,7 @@ jobs:
           echo "================================================================"
 
           # Add the epic label
-          gh issue edit "$ISSUE_NUMBER" --add-label "epic" 2>&1
+          gh issue edit "$ISSUE_NUMBER" -l "epic" 2>&1
 
           # Verify the label was added
           CURRENT_LABELS=$(gh issue view "$ISSUE_NUMBER" --json labels --jq '.[].name' 2>/dev/null | tr -d '[]"' | tr ',' '\n' | grep -c "epic" || echo "0")
@@ -1411,7 +1411,7 @@ jobs:
                 echo "Found existing sub-issue #$EXISTING_ISSUE_NUMBER, updating body"
                 gh issue edit "$EXISTING_ISSUE_NUMBER" \
                   --body "$BODY" \
-                  --add-label "sub-issue" \
+                  -l "sub-issue" \
                   2>&1
                 GH_EDIT_EXIT=$?
                 echo "DEBUG: gh issue edit exit code: $GH_EDIT_EXIT"
@@ -1429,7 +1429,7 @@ jobs:
                 GH_CREATE_OUTPUT=$(gh issue create \
                   --title "$TITLE" \
                   --body "$BODY" \
-                  --add-label "sub-issue" \
+                  -l "sub-issue" \
                   2>&1)
                 GH_CREATE_EXIT=$?
 
@@ -1636,7 +1636,7 @@ jobs:
 
                 if ! echo "$SUB_ISSUE_LABELS" | grep -q '"sub-issue"'; then
                   echo "Adding 'sub-issue' label to #${SUB_ISSUE_NUM}"
-                  gh issue edit "$SUB_ISSUE_NUM" --add-label "sub-issue" 2>&1
+                  gh issue edit "$SUB_ISSUE_NUM" -l "sub-issue" 2>&1
                   UPDATED_COUNT=$((UPDATED_COUNT + 1))
                 fi
 
@@ -2571,7 +2571,7 @@ jobs:
           # Add a label to the issue with the branch name so other workflows can find it
           # Unset GITHUB_TOKEN since gh CLI is already authenticated via the GitHub token
           unset GITHUB_TOKEN
-          gh issue edit "$ISSUE_NUMBER" --add-label "sf-branch:$BRANCH_NAME" 2>/dev/null || echo "Could not add label (may already exist)"
+          gh issue edit "$ISSUE_NUMBER" -l "sf-branch:$BRANCH_NAME" 2>/dev/null || echo "Could not add label (may already exist)"
           echo "Added label sf-branch:$BRANCH_NAME to issue"
 
           # Update the issue description to remove the "Approval sequence" section
