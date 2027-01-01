@@ -117,7 +117,7 @@ jobs:
           # Use the new gh project CLI (Projects Beta API) instead of the deprecated classic API
           # The classic API at https://api.github.com/projects/:id/items returns 404
           # The gh project CLI uses the correct GraphQL/REST hybrid endpoint
-          ITEMS_JSON=$(gh project item-list "$PROJECT_ID" --owner "aaronmcohen" --query "issue:$ISSUE_NUMBER" --format json 2>&1)
+          ITEMS_JSON=$(gh project item-list "$PROJECT_ID" --owner "@me" --query "issue:$ISSUE_NUMBER" --format json 2>&1)
           ITEMS_EXIT=$?
 
           echo "DEBUG: gh project item-list exit code: $ITEMS_EXIT"
@@ -157,7 +157,7 @@ jobs:
 
           # Get the item details to check the Status field using gh project item-edit
           # We use item-edit with --format json to get the full item details
-          ITEM_DETAILS=$(gh project item-edit "$PROJECT_ID" --owner "aaronmcohen" --url "https://github.com/aaronmcohen/rusty_lucene/issues/$ISSUE_NUMBER" --format json 2>&1)
+          ITEM_DETAILS=$(gh project item-edit "$PROJECT_ID" --owner "@me" --url "https://github.com/aaronmcohen/rusty_lucene/issues/$ISSUE_NUMBER" --format json 2>&1)
           ITEM_DETAILS_EXIT=$?
 
           echo "DEBUG: gh project item-edit exit code: $ITEM_DETAILS_EXIT"
@@ -740,7 +740,7 @@ jobs:
                 echo "Found existing sub-issue #$EXISTING_ISSUE_NUMBER, updating body"
                 gh issue edit "$EXISTING_ISSUE_NUMBER" \
                   --body "$BODY" \
-                  --label "sub-issue" \
+                  --add-label "sub-issue" \
                   2>&1
                 GH_EDIT_EXIT=$?
                 echo "DEBUG: gh issue edit exit code: $GH_EDIT_EXIT"
@@ -767,7 +767,7 @@ jobs:
                 GH_CREATE_OUTPUT=$(gh issue create \
                   --title "$TITLE" \
                   --body "$BODY" \
-                  --label "sub-issue" \
+                  --add-label "sub-issue" \
                   2>&1)
                 GH_CREATE_EXIT=$?
 
@@ -1054,7 +1054,7 @@ jobs:
           # For now, we check if there are any sub-issues in the project that are not in Done status
 
           # Get all items in the project
-          ITEMS_JSON=$(gh project item-list "$PROJECT_ID" --owner "aaronmcohen" --format json 2>&1)
+          ITEMS_JSON=$(gh project item-list "$PROJECT_ID" --owner "@me" --format json 2>&1)
 
           if [ $? -ne 0 ] || [ -z "$ITEMS_JSON" ]; then
             echo "::warning::Could not list project items, assuming no sub-issues need checking"
@@ -1077,7 +1077,7 @@ jobs:
               TOTAL_ISSUES=$((TOTAL_ISSUES + 1))
 
               # Get the item details to check status
-              ITEM_DETAILS=$(gh project item-edit "$PROJECT_ID" --owner "aaronmcohen" --url "$ISSUE_URL" --format json 2>&1)
+              ITEM_DETAILS=$(gh project item-edit "$PROJECT_ID" --owner "@me" --url "$ISSUE_URL" --format json 2>&1)
 
               if echo "$ITEM_DETAILS" | grep -qi '"name": *"Done"' || echo "$ITEM_DETAILS" | grep -qi '"value": *"Done"'; then
                 DONE_ISSUES=$((DONE_ISSUES + 1))
@@ -1411,7 +1411,7 @@ jobs:
                 echo "Found existing sub-issue #$EXISTING_ISSUE_NUMBER, updating body"
                 gh issue edit "$EXISTING_ISSUE_NUMBER" \
                   --body "$BODY" \
-                  --label "sub-issue" \
+                  --add-label "sub-issue" \
                   2>&1
                 GH_EDIT_EXIT=$?
                 echo "DEBUG: gh issue edit exit code: $GH_EDIT_EXIT"
@@ -1429,7 +1429,7 @@ jobs:
                 GH_CREATE_OUTPUT=$(gh issue create \
                   --title "$TITLE" \
                   --body "$BODY" \
-                  --label "sub-issue" \
+                  --add-label "sub-issue" \
                   2>&1)
                 GH_CREATE_EXIT=$?
 
@@ -1502,7 +1502,7 @@ jobs:
           echo "Epic issue: #$ISSUE_NUMBER"
 
           # Get all items in the project
-          ITEMS_JSON=$(gh project item-list "$PROJECT_ID" --owner "aaronmcohen" --format json 2>&1)
+          ITEMS_JSON=$(gh project item-list "$PROJECT_ID" --owner "@me" --format json 2>&1)
 
           if [ $? -ne 0 ] || [ -z "$ITEMS_JSON" ]; then
             echo "::warning::Could not list project items, assuming no sub-issues need checking"
@@ -1524,7 +1524,7 @@ jobs:
               TOTAL_ISSUES=$((TOTAL_ISSUES + 1))
 
               # Get the item details to check status
-              ITEM_DETAILS=$(gh project item-edit "$PROJECT_ID" --owner "aaronmcohen" --url "$ISSUE_URL" --format json 2>&1)
+              ITEM_DETAILS=$(gh project item-edit "$PROJECT_ID" --owner "@me" --url "$ISSUE_URL" --format json 2>&1)
 
               if echo "$ITEM_DETAILS" | grep -qi '"name": *"Done"' || echo "$ITEM_DETAILS" | grep -qi '"value": *"Done"'; then
                 DONE_ISSUES=$((DONE_ISSUES + 1))
@@ -1591,7 +1591,7 @@ jobs:
 
           # Find all sub-issues linked to this epic via the project
           # We look for items in the project that are issues but not the epic itself
-          ITEMS_JSON=$(gh project item-list "$PROJECT_ID" --owner "aaronmcohen" --format json 2>&1)
+          ITEMS_JSON=$(gh project item-list "$PROJECT_ID" --owner "@me" --format json 2>&1)
 
           if [ $? -ne 0 ] || [ -z "$ITEMS_JSON" ]; then
             echo "No project items found, skipping sub-issue update check"
@@ -1686,7 +1686,7 @@ jobs:
           ISSUE_URL="https://github.com/aaronmcohen/rusty_lucene/issues/${ISSUE_NUMBER}"
 
           # Update the item's status field to "Done"
-          EDIT_OUTPUT=$(gh project item-edit "$PROJECT_ID" --owner "aaronmcohen" \
+          EDIT_OUTPUT=$(gh project item-edit "$PROJECT_ID" --owner "@me" \
             --url "$ISSUE_URL" \
             --field "Status" \
             --value "Done" \
@@ -2652,7 +2652,7 @@ jobs:
 
           # First, list items to find the one for our issue
           # FIX: Use --format json instead of -o json (gh CLI does not support -o flag)
-          ITEMS_JSON=$(gh project item-list "$PROJECT_ID" --owner "aaronmcohen" --query "issue:$ISSUE_NUMBER" --format json 2>&1)
+          ITEMS_JSON=$(gh project item-list "$PROJECT_ID" --owner "@me" --query "issue:$ISSUE_NUMBER" --format json 2>&1)
           ITEMS_EXIT=$?
           echo "DEBUG: Item list exit code: $ITEMS_EXIT"
 
@@ -2703,7 +2703,7 @@ jobs:
           # The gh project item-edit command handles the field lookup and option ID automatically
           echo "DEBUG: Attempting to set status to 'Ready'"
           # FIX: Add --format json for consistent JSON output parsing
-          EDIT_OUTPUT=$(gh project item-edit "$PROJECT_ID" --owner "aaronmcohen" \
+          EDIT_OUTPUT=$(gh project item-edit "$PROJECT_ID" --owner "@me" \
             --url "$ISSUE_URL" \
             --field "Status" \
             --value "Ready" \
