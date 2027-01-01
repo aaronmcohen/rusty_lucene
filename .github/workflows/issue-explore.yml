@@ -667,8 +667,18 @@ jobs:
 
             if [ -n "$TITLE" ]; then
               # Check if a sub-issue with this title already exists
+              # Use flexible matching: check for exact match OR partial match (generated title contains existing or vice versa)
               echo "Checking for existing sub-issue with title: $TITLE"
-              EXISTING_ISSUE_NUMBER=$(gh api -X GET "repos/${{ github.repository }}/issues?state=all&per_page=100" --jq "[.[] | select(.title == \"$TITLE\") | .number] | .[0] // empty" 2>/dev/null || echo "")
+              EXISTING_ISSUE_NUMBER=$(gh api -X GET "repos/${{ github.repository }}/issues?state=all&per_page=100" --jq "
+                [.[] | 
+                  select(
+                    .title == \"$TITLE\" or 
+                    (.title | contains(\"$TITLE\")) or 
+                    (\"$TITLE\" | contains(.title))
+                  ) | 
+                  .number
+                ] | .[0] // empty
+              " 2>/dev/null || echo "")
 
               if [ -n "$EXISTING_ISSUE_NUMBER" ]; then
                 # Update existing sub-issue
@@ -748,6 +758,33 @@ jobs:
               fi
             fi
           done
+
+          # Close stale sub-issues that are no longer needed
+          # Get all existing sub-issues for this epic
+          echo "================================================================"
+          echo "Closing stale sub-issues that are no longer in the spec"
+          echo "================================================================"
+          if [ -n "$ISSUE_MAP" ]; then
+            # Extract all valid sub-issue numbers from ISSUE_MAP
+            VALID_ISSUE_NUMS=$(echo "$ISSUE_MAP" | sed 's/.*|//' | tr '|' '\n' | cut -d: -f2 | sort -u)
+
+            # Get all existing sub-issues with "sub-issue" label
+            ALL_SUB_ISSUES=$(gh issue list --label "sub-issue" --json number --jq '.[].number' 2>/dev/null || echo "")
+
+            if [ -n "$ALL_SUB_ISSUES" ]; then
+              for EXISTING_ISSUE in $ALL_SUB_ISSUES; do
+                # Check if this issue is in the valid list
+                if ! echo "$VALID_ISSUE_NUMS" | grep -q "^${EXISTING_ISSUE}$"; then
+                  # Check if this issue has a dependency reference to the epic
+                  ISSUE_BODY=$(gh issue view "$EXISTING_ISSUE" --json body --jq '.body' 2>/dev/null)
+                  if echo "$ISSUE_BODY" | grep -q "Software Factory exploration process for issue #${ISSUE_NUMBER}"; then
+                    echo "Closing stale sub-issue #$EXISTING_ISSUE (no longer in spec)"
+                    gh issue edit "$EXISTING_ISSUE" --close 2>&1 || echo "WARNING: Could not close issue #$EXISTING_ISSUE"
+                  fi
+                fi
+              done
+            fi
+          fi
 
           if [ -n "$CREATED_ISSUES" ]; then
             echo "sub_issues_created=true" >> $GITHUB_OUTPUT
@@ -1338,8 +1375,18 @@ jobs:
 
             if [ -n "$TITLE" ]; then
               # Check if a sub-issue with this title already exists
+              # Use flexible matching: check for exact match OR partial match (generated title contains existing or vice versa)
               echo "Checking for existing sub-issue with title: $TITLE"
-              EXISTING_ISSUE_NUMBER=$(gh api -X GET "repos/${{ github.repository }}/issues?state=all&per_page=100" --jq "[.[] | select(.title == \"$TITLE\") | .number] | .[0] // empty" 2>/dev/null || echo "")
+              EXISTING_ISSUE_NUMBER=$(gh api -X GET "repos/${{ github.repository }}/issues?state=all&per_page=100" --jq "
+                [.[] | 
+                  select(
+                    .title == \"$TITLE\" or 
+                    (.title | contains(\"$TITLE\")) or 
+                    (\"$TITLE\" | contains(.title))
+                  ) | 
+                  .number
+                ] | .[0] // empty
+              " 2>/dev/null || echo "")
 
               if [ -n "$EXISTING_ISSUE_NUMBER" ]; then
                 # Update existing sub-issue
