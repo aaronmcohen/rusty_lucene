@@ -424,12 +424,77 @@ jobs:
           fi
 
       # ============================================================================
+      # NON-EPIC PATH: Check sub-issue dependencies before processing
+      # ============================================================================
+      - name: Check sub-issue dependencies
+        id: check-sub-issue-deps
+        # Only run for non-epic issues that should be broken down
+        if: steps.determine-breakdown.outputs.should_break_down == 'true'
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -o pipefail
+          set +e
+
+          ISSUE_NUMBER="${{ steps.issue.outputs.issue-number }}"
+          echo "================================================================"
+          echo "Checking dependencies for issue #$ISSUE_NUMBER"
+          echo "================================================================"
+
+          # Get the issue body to find any dependency references
+          ISSUE_BODY=$(gh issue view "$ISSUE_NUMBER" --json body --jq '.body' 2>/dev/null)
+
+          # Look for dependency references in the body (e.g., depends on #123, #456, blocking #123)
+          DEPENDENCY_ISSUES=$(echo "$ISSUE_BODY" | grep -oE '(depends on|blocking) #[0-9]+' | grep -oE '[0-9]+' | sort -u)
+
+          if [ -n "$DEPENDENCY_ISSUES" ]; then
+            echo "Found dependencies: $DEPENDENCY_ISSUES"
+            ALL_DEPS_COMPLETED=true
+
+            for DEP_ISSUE in $DEPENDENCY_ISSUES; do
+              # Skip if it's the issue itself
+              if [ "$DEP_ISSUE" = "$ISSUE_NUMBER" ]; then
+                echo "Skipping self-reference to #$DEP_ISSUE"
+                continue
+              fi
+
+              # Check if the dependency issue is closed
+              DEP_STATE=$(gh issue view "$DEP_ISSUE" --json state --jq '.state' 2>/dev/null)
+              if [ -n "$DEP_STATE" ] && [ "$DEP_STATE" != "closed" ]; then
+                echo "Dependency #$DEP_ISSUE is NOT closed (state: $DEP_STATE)"
+                ALL_DEPS_COMPLETED=false
+              else
+                echo "Dependency #$DEP_ISSUE is closed or merged"
+              fi
+            done
+
+            if [ "$ALL_DEPS_COMPLETED" = "false" ]; then
+              echo "================================================================"
+              echo "WARNING: Some dependencies are not completed."
+              echo "Skipping breakdown processing until dependencies are resolved."
+              echo "================================================================"
+              echo "deps_not_met=true" >> $GITHUB_OUTPUT
+              echo "all_done=false" >> $GITHUB_OUTPUT
+              exit 0
+            else
+              echo "All dependencies are completed"
+              echo "deps_not_met=false" >> $GITHUB_OUTPUT
+              echo "all_done=true" >> $GITHUB_OUTPUT
+            fi
+          else
+            echo "No explicit dependencies found in issue body"
+            echo "deps_not_met=false" >> $GITHUB_OUTPUT
+            echo "all_done=true" >> $GITHUB_OUTPUT
+          fi
+
+      # ============================================================================
       # NON-EPIC PATH: Break down specification into sub-issues in Backlog
       # ============================================================================
       - name: Break down specification into sub-issues
         id: break-down-spec
-        # Only run for non-epic issues that should be broken down
-        if: steps.determine-breakdown.outputs.should_break_down == 'true'
+        # Only run for non-epic issues that should be broken down AND have dependencies met
+        if: steps.determine-breakdown.outputs.should_break_down == 'true' && steps.check-sub-issue-deps.outputs.deps_not_met != 'true'
         shell: bash
         env:
           INFERENCE_BASEURL: ${{ env.INFERENCE_BASEURL }}
@@ -667,25 +732,15 @@ jobs:
 
             if [ -n "$TITLE" ]; then
               # Check if a sub-issue with this title already exists
-              # Use flexible matching: check for exact match OR partial match (generated title contains existing or vice versa)
               echo "Checking for existing sub-issue with title: $TITLE"
-              EXISTING_ISSUE_NUMBER=$(gh api -X GET "repos/${{ github.repository }}/issues?state=all&per_page=100" --jq "
-                [.[] | 
-                  select(
-                    .title == \"$TITLE\" or 
-                    (.title | contains(\"$TITLE\")) or 
-                    (\"$TITLE\" | contains(.title))
-                  ) | 
-                  .number
-                ] | .[0] // empty
-              " 2>/dev/null || echo "")
+              EXISTING_ISSUE_NUMBER=$(gh api -X GET "repos/${{ github.repository }}/issues?state=all&per_page=100" --jq "[.[] | select(.title == \"$TITLE\") | .number] | .[0] // empty" 2>/dev/null || echo "")
 
               if [ -n "$EXISTING_ISSUE_NUMBER" ]; then
                 # Update existing sub-issue
                 echo "Found existing sub-issue #$EXISTING_ISSUE_NUMBER, updating body"
                 gh issue edit "$EXISTING_ISSUE_NUMBER" \
                   --body "$BODY" \
-                  --add-label "sub-issue" \
+                  --label "sub-issue" \
                   2>&1
                 GH_EDIT_EXIT=$?
                 echo "DEBUG: gh issue edit exit code: $GH_EDIT_EXIT"
@@ -758,33 +813,6 @@ jobs:
               fi
             fi
           done
-
-          # Close stale sub-issues that are no longer needed
-          # Get all existing sub-issues for this epic
-          echo "================================================================"
-          echo "Closing stale sub-issues that are no longer in the spec"
-          echo "================================================================"
-          if [ -n "$ISSUE_MAP" ]; then
-            # Extract all valid sub-issue numbers from ISSUE_MAP
-            VALID_ISSUE_NUMS=$(echo "$ISSUE_MAP" | sed 's/.*|//' | tr '|' '\n' | cut -d: -f2 | sort -u)
-
-            # Get all existing sub-issues with "sub-issue" label
-            ALL_SUB_ISSUES=$(gh issue list --label "sub-issue" --json number --jq '.[].number' 2>/dev/null || echo "")
-
-            if [ -n "$ALL_SUB_ISSUES" ]; then
-              for EXISTING_ISSUE in $ALL_SUB_ISSUES; do
-                # Check if this issue is in the valid list
-                if ! echo "$VALID_ISSUE_NUMS" | grep -q "^${EXISTING_ISSUE}$"; then
-                  # Check if this issue has a dependency reference to the epic
-                  ISSUE_BODY=$(gh issue view "$EXISTING_ISSUE" --json body --jq '.body' 2>/dev/null)
-                  if echo "$ISSUE_BODY" | grep -q "Software Factory exploration process for issue #${ISSUE_NUMBER}"; then
-                    echo "Closing stale sub-issue #$EXISTING_ISSUE (no longer in spec)"
-                    gh issue edit "$EXISTING_ISSUE" --close 2>&1 || echo "WARNING: Could not close issue #$EXISTING_ISSUE"
-                  fi
-                fi
-              done
-            fi
-          fi
 
           if [ -n "$CREATED_ISSUES" ]; then
             echo "sub_issues_created=true" >> $GITHUB_OUTPUT
@@ -1375,25 +1403,15 @@ jobs:
 
             if [ -n "$TITLE" ]; then
               # Check if a sub-issue with this title already exists
-              # Use flexible matching: check for exact match OR partial match (generated title contains existing or vice versa)
               echo "Checking for existing sub-issue with title: $TITLE"
-              EXISTING_ISSUE_NUMBER=$(gh api -X GET "repos/${{ github.repository }}/issues?state=all&per_page=100" --jq "
-                [.[] | 
-                  select(
-                    .title == \"$TITLE\" or 
-                    (.title | contains(\"$TITLE\")) or 
-                    (\"$TITLE\" | contains(.title))
-                  ) | 
-                  .number
-                ] | .[0] // empty
-              " 2>/dev/null || echo "")
+              EXISTING_ISSUE_NUMBER=$(gh api -X GET "repos/${{ github.repository }}/issues?state=all&per_page=100" --jq "[.[] | select(.title == \"$TITLE\") | .number] | .[0] // empty" 2>/dev/null || echo "")
 
               if [ -n "$EXISTING_ISSUE_NUMBER" ]; then
                 # Update existing sub-issue
                 echo "Found existing sub-issue #$EXISTING_ISSUE_NUMBER, updating body"
                 gh issue edit "$EXISTING_ISSUE_NUMBER" \
                   --body "$BODY" \
-                  --add-label "sub-issue" \
+                  --label "sub-issue" \
                   2>&1
                 GH_EDIT_EXIT=$?
                 echo "DEBUG: gh issue edit exit code: $GH_EDIT_EXIT"
