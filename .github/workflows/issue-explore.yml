@@ -291,14 +291,24 @@ jobs:
           echo "================================================================"
 
       - name: Verify inference endpoint connectivity
+        id: verify-inference
         shell: bash
         env:
           INFERENCE_BASEURL: ${{ env.INFERENCE_BASEURL }}
           INFERENCE_API_KEY: ${{ env.INFERENCE_API_KEY }}
         run: |
+          set -o pipefail
+          set +e
+          
+          echo "================================================================"
           echo "DEBUG: Verifying inference endpoint connectivity"
+          echo "================================================================"
           echo "DEBUG: INFERENCE_BASEURL: $INFERENCE_BASEURL"
           echo "DEBUG: INFERENCE_API_KEY is set: $([ -n "$INFERENCE_API_KEY" ] && echo 'yes' || echo 'no')"
+          
+          # Default skip value
+          echo "skip_inference=false" >> $GITHUB_OUTPUT
+          
           if [ -n "$INFERENCE_BASEURL" ]; then
             # ADDITIONAL DEBUG: Show the curl command being used
             echo "DEBUG: Full curl command:"
@@ -323,6 +333,8 @@ jobs:
               echo "DEBUG: Inference endpoint is reachable and returns 200"
             elif [ "$HTTP_CODE" = "401" ] || [ "$HTTP_CODE" = "403" ]; then
               echo "DEBUG: Inference endpoint requires authentication (HTTP $HTTP_CODE)"
+              echo "::warning::Inference endpoint requires authentication. Please check your INFERENCE_API_KEY."
+              echo "skip_inference=true" >> $GITHUB_OUTPUT
             elif [ "$HTTP_CODE" = "404" ]; then
               # ADDITIONAL DEBUG: Provide guidance on 404 errors
               echo "DEBUG: Inference endpoint returned 404 (Not Found)"
@@ -332,8 +344,12 @@ jobs:
               echo "DEBUG:   - The API endpoint format may have changed"
               echo "DEBUG:   - Check if the URL should point to a specific inference route"
               echo "DEBUG: Current URL: $INFERENCE_BASEURL"
+              echo "::warning::Inference endpoint returned 404 (Not Found). The inference service may not be available."
+              echo "::warning::Skipping inference-dependent steps. The workflow will continue with basic operations."
+              echo "skip_inference=true" >> $GITHUB_OUTPUT
             else
               echo "::warning::Inference endpoint returned unexpected HTTP code: $HTTP_CODE"
+              echo "skip_inference=true" >> $GITHUB_OUTPUT
             fi
           else
             echo "::warning::INFERENCE_BASEURL is not set, inference endpoint cannot be verified"
@@ -381,8 +397,8 @@ jobs:
       # ============================================================================
       - name: Determine if non-epic content should be broken down
         id: determine-breakdown
-        # Only run for non-epic issues
-        if: steps.check-epic.outputs.is_epic == 'false'
+        # Only run for non-epic issues AND when inference endpoint is available
+        if: steps.check-epic.outputs.is_epic == 'false' && steps.verify-inference.outputs.skip_inference != 'true'
         shell: bash
         env:
           INFERENCE_BASEURL: ${{ env.INFERENCE_BASEURL }}
@@ -512,8 +528,8 @@ jobs:
       # ============================================================================
       - name: Break down specification into sub-issues
         id: break-down-spec
-        # Only run for non-epic issues that should be broken down AND have dependencies met
-        if: steps.determine-breakdown.outputs.should_break_down == 'true' && steps.check-sub-issue-deps.outputs.deps_not_met != 'true'
+        # Only run for non-epic issues that should be broken down AND have dependencies met AND inference is available
+        if: steps.determine-breakdown.outputs.should_break_down == 'true' && steps.check-sub-issue-deps.outputs.deps_not_met != 'true' && steps.verify-inference.outputs.skip_inference != 'true'
         shell: bash
         env:
           INFERENCE_BASEURL: ${{ env.INFERENCE_BASEURL }}
@@ -1131,8 +1147,8 @@ jobs:
       # ============================================================================
       - name: Check epic sub-issues need update
         id: check-epic-subissues-need-update
-        # Only run for epic issues
-        if: steps.check-epic.outputs.is_epic == 'true'
+        # Only run for epic issues AND when inference endpoint is available
+        if: steps.check-epic.outputs.is_epic == 'true' && steps.verify-inference.outputs.skip_inference != 'true'
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -1211,9 +1227,8 @@ jobs:
       # ============================================================================
       - name: Create/Update epic sub-issues
         id: create-update-epic-subissues
-        # Only run for epic issues that need sub-issues created or updated
-        # This step handles both creating new sub-issues for epics and updating existing ones
-        if: steps.check-epic.outputs.is_epic == 'true' && steps.check-epic-subissues-need-update.outputs.needs_update == 'true'
+        # Only run for epic issues that need sub-issues created or updated AND when inference is available
+        if: steps.check-epic.outputs.is_epic == 'true' && steps.check-epic-subissues-need-update.outputs.needs_update == 'true' && steps.verify-inference.outputs.skip_inference != 'true'
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -1767,9 +1782,11 @@ jobs:
         # 3. The issue is a non-epic that needs to be broken down (breakdown will handle it)
         #    — explicitly: do NOT run OpenSpec Explore when should_break_down == 'true'
         # 4. The issue was a non-epic that had sub-issues created (already broken down)
+        # 5. The inference endpoint is not available (skip inference-dependent steps)
         if: |
           (steps.check-epic.outputs.is_epic == 'true' && steps.check-epic-subissues.outputs.all_done == 'true') ||
-          (steps.check-epic.outputs.is_epic != 'true' && steps.determine-breakdown.outputs.should_break_down != 'true')
+          (steps.check-epic.outputs.is_epic != 'true' && steps.determine-breakdown.outputs.should_break_down != 'true') ||
+          (steps.verify-inference.outputs.skip_inference == 'true')
         shell: bash
         env:
           OPENSPEC_PROJECT_ROOT: ${{ github.workspace }}
@@ -2221,7 +2238,8 @@ jobs:
         # Only run answerability evaluation when proposal files are generated
         # Question answerability is evaluated from the extracted open questions
         # Skip if the explore step was skipped (e.g., epic handling completed)
-        if: steps.check-proposals.outputs.has-proposals == 'true' && steps.openspec-action.outcome != 'skipped' && steps.update-issue-with-answers.outputs.answers-added != 'true'
+        # Skip if inference endpoint is not available
+        if: steps.check-proposals.outputs.has-proposals == 'true' && steps.openspec-action.outcome != 'skipped' && steps.update-issue-with-answers.outputs.answers-added != 'true' && steps.verify-inference.outputs.skip_inference != 'true'
         shell: bash
         env:
           INFERENCE_BASEURL: ${{ env.INFERENCE_BASEURL }}
